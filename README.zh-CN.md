@@ -15,6 +15,7 @@ Skills
 funciton-calling
 sandboxing
 broswer-use
+computer-use
 
 ## 记忆系统
 ### 短期
@@ -28,7 +29,8 @@ graphRAG
 用户偏好
 
 ## 可追踪
-
+记录每一步的模型（输入输出、token消耗、耗时）、工具（输入输出、耗时）
+接入 otel 或者 agent-trace 平台
 
 ## 评估
 pass@k

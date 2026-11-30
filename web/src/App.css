@@ -1,4 +1,19 @@
-.counter {
+html {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+*, *::before, *::after {
+  box-sizing: inherit;
+}
+
+.hero {
+    height: 90vh;
+    text-align: center;
+}
+
+/* .counter {
   font-size: 16px;
   padding: 5px 10px;
   border-radius: 5px;
@@ -181,4 +196,4 @@
     right: 0;
     border-right-color: var(--border);
   }
-}
+} */

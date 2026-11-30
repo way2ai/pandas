@@ -1,0 +1,53 @@
+.login {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100%;
+    border: 1px solid red;
+}
+
+.login-form {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: auto auto auto auto auto;
+  grid-template-areas:
+    "header header"
+    "userInput userInput"
+    "pwdInput pwdInput"
+    "codeInput getCodeBtn"
+    "loginBtn loginBtn";
+  gap: 1rem;
+  border: 1px solid #ccc;
+  padding: 2rem 1rem;
+  border-radius: 1rem;
+}
+
+.login-header {
+  grid-area: header;
+}
+
+.login-input-user {
+  grid-area: userInput;
+}
+
+.login-input-pwd {
+  grid-area: pwdInput;
+}
+
+.login-input-code {
+  grid-area: codeInput;
+}
+
+.login-get-code {
+  grid-area: getCodeBtn;
+}
+
+.login-button {
+  grid-area: loginBtn;
+  place-self: center;
+  width: 50%;
+  border: 1px solid #ccc;
+  border-radius: 0.5rem;
+  height: 2.5rem;
+  margin-top: 1.5rem;
+}

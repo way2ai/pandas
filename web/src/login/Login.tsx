@@ -2,7 +2,7 @@
 // 内部后台登录，想加可以加，但别指望它防逆向爆破。**
 
 import { useEffect, useState } from 'react';
-import CryptoJS from 'crypto-js';
+import JSEncrypt from 'jsencrypt';
 import { http } from '../utils/request';
 
 import './Login.css'
@@ -55,16 +55,14 @@ export default function Login() {
         setIsLoggingIn(true);
 
         try {
-            // TODO: 实现密码加密逻辑，比如 crypto-js 对密码作 SHA256/MD5/其他加密
-            const encryptedPassword = password;
-            const timestamp = Date.now();
+            const encrypt = new JSEncrypt();
+            encrypt.setPublicKey(`123`);
+            const encryptedPassword = encrypt.encrypt(password);
 
             const data = await http.post<LoginResult>('/api/auth/login', {
                     email,
                     password: encryptedPassword,
                     verifyCode,
-                    timestamp,
-                    // sign,
                 });
 
             localStorage.setItem('token', data.token);

@@ -1,5 +1,9 @@
 # React + TypeScript + Vite
 
+学习路线：
+- 第一阶段（现在）：用 React + Vite + TypeScript。在纯粹的浏览器环境里，把组件通信、Hooks、React Router（页面路由）、Axios 请求接口、Zustand 状态管理彻底写熟。
+- 第二阶段（需要做官网/全栈时）：当你写 React 已经得心应手，再去学 Next.js。那时你会发现 React 核心语法完全通用，只需要额外花一两天理解“服务端组件 vs 客户端组件”的边界即可，水到渠成！
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:

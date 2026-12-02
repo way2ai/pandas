@@ -4,7 +4,7 @@ import time
 from . import config
 
 """
-单进程内存 dict 只适合本地联调；多副本部署或重启后验证码会丢，生产请换 Redis（带 TTL）。
+TODO：单进程内存 dict 只适合本地联调；多副本部署或重启后验证码会丢，生产请换 Redis（带 TTL）。
 """
 _codes: dict[str, tuple[str, float]] = {}
 
@@ -31,14 +31,10 @@ def verify_code(email: str, code: str) -> bool:
     返回：
         True 表示验证码正确且未过期，False 表示验证码错误或已过期。
     """
-    record = _codes.get(email)
+    record = _codes.pop(email, None)
     if not record:
         return False
     expected_code, expire_at = record
     if time.time() > expire_at:
-        _codes.pop(email, None)
         return False
-    ok = secrets.compare_digest(expected_code, code)
-    if ok:
-        _codes.pop(email, None)  # 一次性使用
-    return ok
+    return secrets.compare_digest(expected_code, code)

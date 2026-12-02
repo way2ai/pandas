@@ -15,6 +15,7 @@ app.add_middleware(
 )
 
 
+# WARNING：新写法是加入 lifespan 事件管理生命周期
 @app.on_event("startup")
 def on_startup():
     security.load_or_create_key_pair()

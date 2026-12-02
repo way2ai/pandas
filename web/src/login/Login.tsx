@@ -1,117 +1,145 @@
 // **端网页登录：不要用 sha256 签名，优先 RSA 加密密码 + 验证码 + 限流；
 // 内部后台登录，想加可以加，但别指望它防逆向爆破。**
 
-import { useEffect, useState } from 'react';
-import JSEncrypt from 'jsencrypt';
-import { http } from '../utils/request';
+import { useEffect, useState } from "react";
+import JSEncrypt from "jsencrypt";
+import { http } from "../utils/request";
 
-import './Login.css'
+import "./Login.css";
 
 interface LoginResult {
-    token: string;
-    user: { id: string; name: string};
+  token: string;
+  user: { id: string; name: string };
+}
+
+interface PublicKeyResult {
+  publicKey: string;
 }
 
 export default function Login() {
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const [verifyCode, setVerifyCode] = useState('');
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [verifyCode, setVerifyCode] = useState("");
 
-    const [countdown, setCountdown] = useState(0); // 倒计时
-    const [isLoggingIn, setIsLoggingIn] = useState(false); // 防止重复点击
+  const [countdown, setCountdown] = useState(0); // 倒计时
+  const [isLoggingIn, setIsLoggingIn] = useState(false); // 防止重复点击
 
-    // useEffect 处理倒计时，组件卸载时清除定时器，防止内存泄漏
-    useEffect(() => {
-        if (countdown <= 0) return;
+  const [publicKey, setPublicKey] = useState("");
 
-        const timer = setInterval(() => {
-            setCountdown(prev => prev - 1);
-        }, 1000);
-        return () => clearInterval(timer);
-    }, [countdown]);
+  useEffect(() => {
+    let ignore = false; // 当前轮次的专属开关
 
-    const handleGetCode = async (): Promise<void> => {
-        if (!email.trim()) {
-            alert('请输入邮箱');
-            return;
-        }
+    const fetchPublicKey = async (): Promise<void> => {
+      try {
+        const data = await http.get<PublicKeyResult>("/auth/publicKey");
+        if (!ignore) setPublicKey(data.publicKey);
+      } catch (error) {
+        alert(error instanceof Error ? error.message : "网络异常，清重试");
+      }
+    };
+    fetchPublicKey();
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
-        try {
-            await http.post('/auth/getCode', { email });
-            alert('验证码已发送，清查收邮箱');
-            setCountdown(60);
-        } catch (error) {
-            // TS 里 error 默认时 unknown，需判断一下类型
-            alert(error instanceof Error ? error.message : '网络异常，清重试');
-        }
+  // useEffect 处理倒计时，组件卸载时清除定时器，防止内存泄漏
+  const isCounting = countdown > 0;
+  useEffect(() => {
+    if (!isCounting) return;
+
+    const timer = setInterval(() => {
+      setCountdown((prev) => prev - 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isCounting]);
+
+  const handleGetCode = async (): Promise<void> => {
+    if (!email.trim()) {
+      alert("请输入邮箱");
+      return;
     }
 
-    const handleLogin = async (): Promise<void> => {
-        if (!email || !password || !verifyCode) {
-            alert('请填写完整的登录信息');
-            return;
-        }
+    try {
+      await http.post("/auth/getCode", { email });
+      alert("验证码已发送，清查收邮箱");
+      setCountdown(60);
+    } catch (error) {
+      // TS 里 error 默认时 unknown，需判断一下类型
+      alert(error instanceof Error ? error.message : "网络异常，清重试");
+    }
+  };
 
-        setIsLoggingIn(true);
-
-        try {
-            const encrypt = new JSEncrypt();
-            encrypt.setPublicKey(`123`);
-            const encryptedPassword = encrypt.encrypt(password);
-
-            const data = await http.post<LoginResult>('/api/auth/login', {
-                    email,
-                    password: encryptedPassword,
-                    verifyCode,
-                });
-
-            localStorage.setItem('token', data.token);
-            localStorage.setItem('user', JSON.stringify(data.user));
-
-            // TODO: 如果用了 Zustand / Context，可以在这里更新全局用户状态
-            // setUser(res.data.user); // 更新全局用户状态
-
-            // TODO：登录成功后可以跳转到首页或其他页面
-            // navigate('/home'); // 假设登录成功后跳转到首页
-
-            alert('登录成功');
-        } catch (error) {
-            alert(error instanceof Error ? error.message : '网络异常，清重试');
-        } finally {
-            setIsLoggingIn(false);
-        }
+  const handleLogin = async (): Promise<void> => {
+    if (!email || !password || !verifyCode) {
+      alert("请填写完整的登录信息");
+      return;
     }
 
-    return (
-        <div className="login">
-            <div className="login-form">
-                <p className='login-header'>登录</p>
-                <input
-                    className='login-input-user'
-                    type="text"
-                    placeholder='邮箱'
-                    value={email}
-                    onChange={e => setEmail(e.target.value)}
-                />
-                <input
-                    className='login-input-pwd'
-                    type="password"
-                    placeholder='密码'
-                    value={password}
-                    required
-                    onChange={e => setPassword(e.target.value)}
-                />
-                <input
-                    className='login-input-code'
-                    type="email"
-                    placeholder='验证码'
-                    value={verifyCode}
-                    required
-                    onChange={e => setVerifyCode(e.target.value)}
-                />
-                <button className='login-get-code' onClick={handleGetCode} disabled={countdown > 0}>点击获取验证码</button>
-                <button className='login-button' onClick={handleLogin} disabled={isLoggingIn}>登录</button>
-            </div>
-        </div>
-    )
+    setIsLoggingIn(true);
+
+    try {
+      const encrypt = new JSEncrypt();
+      encrypt.setPublicKey(publicKey);
+      const encryptedPassword = encrypt.encrypt(password);
+
+      const data = await http.post<LoginResult>("/auth/login", {
+        email,
+        password: encryptedPassword,
+        verifyCode,
+      });
+
+      localStorage.setItem("token", data.token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+
+      // TODO: 如果用了 Zustand / Context，可以在这里更新全局用户状态
+      // setUser(res.data.user); // 更新全局用户状态
+
+      // TODO：登录成功后可以跳转到首页或其他页面
+      // navigate('/home'); // 假设登录成功后跳转到首页
+
+      alert("登录成功");
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "网络异常，清重试");
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  return (
+    <div className="login">
+      <div className="login-form">
+        <p className="login-header">登录</p>
+        <input
+          className="login-input-user"
+          type="text"
+          placeholder="邮箱"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <input
+          className="login-input-pwd"
+          type="password"
+          placeholder="密码"
+          value={password}
+          required
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <input
+          className="login-input-code"
+          type="text"
+          placeholder="验证码"
+          value={verifyCode}
+          required
+          onChange={(e) => setVerifyCode(e.target.value)}
+        />
+        <button className="login-get-code" onClick={handleGetCode} disabled={isCounting}>
+          点击获取验证码 {isCounting && `(${countdown}s)`}
+        </button>
+        <button className="login-button" onClick={handleLogin} disabled={isLoggingIn}>
+          登录
+        </button>
+      </div>
+    </div>
+  );
 }

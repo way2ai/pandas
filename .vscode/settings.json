@@ -1,0 +1,21 @@
+{
+    "python.defaultInterpreterPath": "${workspaceFolder}/api/.venv/bin/python",
+    "search.exclude": {
+        "**/.venv": true,
+        "**/__pycache__": true,
+        "**/node_modules": true,
+    },
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+            "source.organizeImports": "explicit",
+        }
+    },
+    "[typescript][typescriptreact]": {
+        "editor.defaultFormatter": "oxc.oxc-vscode",
+        "editor.formatOnSave": true,
+    },
+    "oxc.path.oxfmt": "${workspaceFolder}/web/node_modules/.bin/oxfmt",
+    "oxc.path.oxlint": "${workspaceFolder}/web/node_modules/.bin/oxlint",
+}

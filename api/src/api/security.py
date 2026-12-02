@@ -60,7 +60,7 @@ def decrypt_password(encrypted_b64: str) -> str:
 
 
 def create_access_token(subject: str) -> str:
-    expire = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+    expire = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
         minutes=config.ACCESS_TOKEN_EXPIRE_MINUTES
     )
     return jwt.encode(

@@ -7,7 +7,13 @@ authors = [
     { name = "zh4ngyj", email = "zh4ngyj@gmail.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "cryptography>=51.0.0",
+    "email-validator>=2.4.0",
+    "fastapi>=0.165.0",
+    "pyjwt>=2.15.1",
+    "uvicorn[standard]>=0.55.0",
+]
 
 [project.scripts]
 api = "api:main"
@@ -15,3 +21,8 @@ api = "api:main"
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+]

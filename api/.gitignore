@@ -5,3 +5,6 @@ __pycache__/
 
 # Virtual environments
 .venv/
+
+# RSA keys (local generation, do not commit)
+.keys/

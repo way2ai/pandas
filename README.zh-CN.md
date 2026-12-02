@@ -1,4 +1,4 @@
-# pandas 
+# pandas
 
 智能体企业级 SAAS 化平台。
 python + react
@@ -43,3 +43,7 @@ RL
 ## 安全
 human-in-the-loop
 guardrails
+
+
+## AGENTS.md
+我是 React & Python 的初学者，只需要告诉我怎么一步一步做，不要直接给我完整的代码，让我要学习掌握知识点。

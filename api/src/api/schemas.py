@@ -22,4 +22,5 @@ class PublicKeyResult(BaseModel):
 
 class UserInfo(BaseModel):
     id: str
+    email: str
     name: str

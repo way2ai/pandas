@@ -2,6 +2,8 @@ import base64
 import datetime
 
 import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHash, VerifyMismatchError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -66,3 +68,32 @@ def create_access_token(subject: str) -> str:
     return jwt.encode(
         {"sub": subject, "exp": expire}, config.JWT_KEY, algorithm="HS256"
     )
+
+
+def decode_access_token(token: str) -> dict:
+    try:
+        return jwt.decode(
+            token,
+            config.JWT_KEY,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub"]},
+        )
+    except jwt.ExpiredSignatureError as exc:
+        raise ValueError("Token has expired") from exc
+    except jwt.InvalidTokenError as exc:
+        raise ValueError("Invalid token") from exc
+
+
+ph = PasswordHasher()
+
+
+def hash_password(plain: str) -> str:
+    return ph.hash(plain)
+
+
+def verify_password(plain: str, hashed: str) -> bool:
+    try:
+        ph.verify(hashed, plain)
+        return True
+    except (VerifyMismatchError, InvalidHash):
+        return False

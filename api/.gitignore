@@ -8,3 +8,6 @@ __pycache__/
 
 # RSA keys (local generation, do not commit)
 .keys/
+
+# local sqlite database (local generation, do not commit)
+.data/

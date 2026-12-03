@@ -6,4 +6,6 @@ The Project help enhance to learn python/react/agent.
 
 ## AGENTS.md
 
-I'm a beginner in React and Python. Just guide me step by step without giving me complete code, so I can learn and master the knowledge.
+I am a beginner of React&TS&Python:
+-Tell me how to do it step by step, don't just give me the final code
+-Help me understand grammar, frameworks, norms, and other knowledge points

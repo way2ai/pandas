@@ -23,7 +23,7 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
   headers.set("X-Way2ai-Locale", locale);
   headers.set("X-Way2ai-Timestamp", timestamp);
   if (token) {
-    headers.set("X-way2ai-Authorization", `Bearer ${token}`);
+    headers.set("X-Way2ai-Authorization", `Bearer ${token}`);
   }
 
   // 二：发送请求
@@ -49,7 +49,7 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
 
   const res: ApiResponse<T> = await response.json();
 
-  if (res.code != 0) {
+  if (res.code !== 0) {
     if (res.code === 401) {
       useAuthStore.getState().logout();
     }

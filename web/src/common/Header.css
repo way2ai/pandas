@@ -16,3 +16,15 @@
     align-items: center;
     gap: 1.5rem;
 }
+
+.nav-link {
+  text-decoration: none;
+  color: inherit;
+  padding: 4px 8px;
+}
+
+.nav-link.active {
+  color: #646cff;
+  font-weight: bold;
+  border-bottom: 2px solid #646cff;
+}

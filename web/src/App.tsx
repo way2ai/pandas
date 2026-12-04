@@ -1,22 +1,60 @@
-import Header from "./common/Header";
-import Footer from "./common/Footer";
-import VirtualListPage from "./memo/VirtualListPage";
-import Login from "./login/Login";
+import { Navigate, Route, Routes } from "react-router";
+import AgentPage from "./agent/AgentPage";
 import "./App.css";
-import { Route, Routes, Navigate } from "react-router";
+import Footer from "./common/Footer";
+import Header from "./common/Header";
+import Home from "./home/Home";
+import Login from "./login/Login";
+import VirtualListPage from "./memo/VirtualListPageDemo";
 import { useAuthStore } from "./store/AuthStore";
 
-function App() {
+interface RequireAuthProps {
+  children: React.ReactNode;
+}
+
+function RequireAuth({ children }: RequireAuthProps) {
   const user = useAuthStore((s) => s.user);
+  if (!user) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function RedirectIfAuth({ children }: RequireAuthProps) {
+  const user = useAuthStore((s) => s.user);
+  if (user) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+function App() {
   return (
     <div>
       <Header />
       <Routes>
-        <Route path="/login" element={<Login />}></Route>
         <Route
-          path="/"
-          element={user ? <VirtualListPage /> : <Navigate to="/login" replace />}
-        ></Route>
+          path="/login"
+          element={
+            <RedirectIfAuth>
+              <Login />
+            </RedirectIfAuth>
+          }
+        />
+        <Route
+          path="/VirtualList"
+          element={
+            <RequireAuth>
+              <VirtualListPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/agent"
+          element={
+            <RequireAuth>
+              <AgentPage />
+            </RequireAuth>
+          }
+        />
+        <Route path="/" element={<Home />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <Footer />
     </div>

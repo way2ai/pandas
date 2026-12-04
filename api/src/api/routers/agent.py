@@ -1,5 +1,7 @@
 from fastapi import APIRouter
 
+from api.response import ok
+
 router = APIRouter(prefix="/agent", tags=["agent"])
 
 
@@ -13,6 +15,11 @@ TODO：Agent
 """
 
 
+@router.get("/list")
+def list():
+    return ok({"list": [{"id": 1, "name": "Agent 1"}, {"id": 2, "name": "Agent 2"}]})
+
+
 @router.post("/chat")
 def chat():
-    return None
+    return ok(None)

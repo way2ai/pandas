@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import database, security
 from .response import BusinessError, business_error_handler
-from .routers import auth
+from .routers import agent, auth
 
 app = FastAPI(title="pandas api")
 app.add_exception_handler(BusinessError, business_error_handler)
@@ -25,3 +25,4 @@ def on_startup():
 
 
 app.include_router(auth.router, prefix="/api")
+app.include_router(agent.router, prefix="/api")

@@ -1,8 +1,9 @@
 // **端网页登录：不要用 sha256 签名，优先 RSA 加密密码 + 验证码 + 限流；
 // 内部后台登录，想加可以加，但别指望它防逆向爆破。**
 
-import { useEffect, useState } from "react";
 import JSEncrypt from "jsencrypt";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import { http } from "../utils/request";
 
 import "./Login.css";
@@ -19,6 +20,7 @@ interface PublicKeyResult {
 }
 
 export default function Login() {
+  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [verifyCode, setVerifyCode] = useState("");
@@ -94,9 +96,10 @@ export default function Login() {
       // 用 Zustand 更新全局用户状态
       useAuthStore.getState().login(data.token, data.user);
 
-      // TODO：登录成功后可以跳转到首页或其他页面
-      // navigate('/home'); // 假设登录成功后跳转到首页
+      // 登录成功后可以跳转到首页
+      navigate("/", { replace: true });
 
+      // 改成右边弹出提示窗口
       alert("登录成功");
     } catch (error) {
       alert(error instanceof Error ? error.message : "网络异常，清重试");

@@ -1,32 +1,28 @@
 {
-    // 关闭编辑器 ai 补全
-    "editor.quickSuggestions": {
-        "comments": "off",
-        "strings": "off",
-        "other": "off"
-    },
-    "editor.suggestOnTriggerCharacters": false,
-
-    // 设置 python 开发环境
-    "python.defaultInterpreterPath": "${workspaceFolder}/api/.venv/bin/python",
-    "search.exclude": {
+    // 设置默认的后端开发环境
+    "python.defaultInterpreterPath": "${workspaceFolder}/api/.venv/bin/python", // 设置默认的 Python 解释器路径
+    "search.exclude": { // 排除不需要搜索的文件夹
         "**/.venv": true,
         "**/__pycache__": true,
         "**/node_modules": true,
     },
-    "[python]": {
-        "editor.defaultFormatter": "charliermarsh.ruff",
-        "editor.formatOnSave": true,
-        "editor.codeActionsOnSave": {
-            "source.organizeImports": "explicit",
+
+    "[python]": { // 设置 python 文件的开发环境
+        "editor.defaultFormatter": "charliermarsh.ruff", // 使用 ruff 作为默认格式化工具
+        "editor.formatOnSave": true, // 保存时自动格式化
+        "editor.codeActionsOnSave": { // 保存时自动执行代码操作
+            "source.organizeImports": "explicit", // 仅在保存时显式组织导入
         }
     },
 
-    // 设置 typescript 开发环境
-    "[typescript][typescriptreact]": {
-        "editor.defaultFormatter": "oxc.oxc-vscode",
-        "editor.formatOnSave": true,
+    // 设置默认的前端开发环境
+    "[typescript][typescriptreact]": { // 设置 typescript 和 typescriptreact 文件的开发环境
+        "editor.defaultFormatter": "oxc.oxc-vscode", // 使用 oxc-vscode 作为默认格式化工具
+        "editor.formatOnSave": true, // 保存时自动格式化
+        "editor.codeActionsOnSave": { // 保存时自动执行代码操作
+            "source.organizeImports": "explicit", // 仅在保存时显式组织导入
+        }
     },
-    "oxc.path.oxfmt": "${workspaceFolder}/web/node_modules/.bin/oxfmt",
-    "oxc.path.oxlint": "${workspaceFolder}/web/node_modules/.bin/oxlint",
+    "oxc.path.oxfmt": "${workspaceFolder}/web/node_modules/.bin/oxfmt", // oxc 格式化工具路径
+    "oxc.path.oxlint": "${workspaceFolder}/web/node_modules/.bin/oxlint", // oxc 检查工具路径
 }

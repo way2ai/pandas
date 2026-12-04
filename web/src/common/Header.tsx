@@ -2,6 +2,7 @@ import "./Header.css";
 import logo from "../assets/react.svg";
 
 import { useAuthStore } from "../store/AuthStore";
+import { Link } from "react-router";
 
 export default function Header() {
   const user = useAuthStore((s) => s.user);
@@ -11,9 +12,8 @@ export default function Header() {
         <img src={logo}></img>
       </div>
       <div className="menu">
-        <p>首页</p>
-        <p>联系</p>
-        {!user && <p>登录/注册</p>}
+        <Link to="/">首页</Link>
+        {!user && <Link to="/login">登录</Link>}
         {user && <p onClick={useAuthStore.getState().logout}>登出</p>}
         {user && <p>欢迎, {user.name}</p>}
       </div>

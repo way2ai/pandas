@@ -1,4 +1,13 @@
 {
+    // 关闭编辑器 ai 补全
+    "editor.quickSuggestions": {
+        "comments": "off",
+        "strings": "off",
+        "other": "off"
+    },
+    "editor.suggestOnTriggerCharacters": false,
+
+    // 设置 python 开发环境
     "python.defaultInterpreterPath": "${workspaceFolder}/api/.venv/bin/python",
     "search.exclude": {
         "**/.venv": true,
@@ -12,6 +21,8 @@
             "source.organizeImports": "explicit",
         }
     },
+
+    // 设置 typescript 开发环境
     "[typescript][typescriptreact]": {
         "editor.defaultFormatter": "oxc.oxc-vscode",
         "editor.formatOnSave": true,

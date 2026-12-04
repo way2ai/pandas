@@ -3,6 +3,7 @@ import Footer from "./common/Footer";
 import VirtualListPage from "./memo/VirtualListPage";
 import Login from "./login/Login";
 import "./App.css";
+import { Route, Routes, Navigate } from "react-router";
 import { useAuthStore } from "./store/AuthStore";
 
 function App() {
@@ -10,7 +11,13 @@ function App() {
   return (
     <div>
       <Header />
-      <div className="hero">{user ? <VirtualListPage /> : <Login />}</div>
+      <Routes>
+        <Route path="/login" element={<Login />}></Route>
+        <Route
+          path="/"
+          element={user ? <VirtualListPage /> : <Navigate to="/login" replace />}
+        ></Route>
+      </Routes>
       <Footer />
     </div>
   );

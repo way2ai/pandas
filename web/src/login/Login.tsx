@@ -7,9 +7,11 @@ import { http } from "../utils/request";
 
 import "./Login.css";
 
+import { useAuthStore } from "../store/AuthStore";
+
 interface LoginResult {
   token: string;
-  user: { id: string; name: string };
+  user: { id: string; name: string; email: string };
 }
 
 interface PublicKeyResult {
@@ -83,17 +85,14 @@ export default function Login() {
       encrypt.setPublicKey(publicKey);
       const encryptedPassword = encrypt.encrypt(password);
 
-      const data = await http.post<LoginResult>("/auth/login", {
+      const data = await http.post<LoginResult>("/auth/signin", {
         email,
         password: encryptedPassword,
         verifyCode,
       });
 
-      localStorage.setItem("token", data.token);
-      localStorage.setItem("user", JSON.stringify(data.user));
-
-      // TODO: 如果用了 Zustand / Context，可以在这里更新全局用户状态
-      // setUser(res.data.user); // 更新全局用户状态
+      // 用 Zustand 更新全局用户状态
+      useAuthStore.getState().login(data.token, data.user);
 
       // TODO：登录成功后可以跳转到首页或其他页面
       // navigate('/home'); // 假设登录成功后跳转到首页

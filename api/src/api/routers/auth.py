@@ -32,16 +32,14 @@ def get_code(body: GetCodeRequest):
     return ok(message="验证码已发送")
 
 
-@router.post("/login")
-def login(body: LoginRequest, db: Annotated[Session, Depends(get_db)]):
+@router.post("/signin")
+def signin(body: LoginRequest, db: Annotated[Session, Depends(get_db)]):
     if not store.verify_code(body.email, body.verifyCode):
         raise BusinessError("验证码错误或已过期")
     try:
         password = security.decrypt_password(body.password)
     except Exception as exc:
         raise BusinessError("密码解密失败，请重新登录") from exc
-
-    # TODO: 换成真实用户库查询 + 密码哈希比对
 
     stmt = select(User).where(User.email == body.email)
     result = db.execute(stmt)
@@ -59,6 +57,35 @@ def login(body: LoginRequest, db: Annotated[Session, Depends(get_db)]):
     user = UserInfo(
         id=str(existing_user.id), email=existing_user.email, name=existing_user.name
     )
+    return ok(LoginResult(token=token, user=user).model_dump())
+
+
+@router.post("/signup")
+def signup(body: LoginRequest, db: Annotated[Session, Depends(get_db)]):
+    stmt = select(User).where(User.email == body.email)
+    result = db.execute(stmt)
+    existing_user = result.scalar_one_or_none()
+    if existing_user:
+        raise BusinessError("用户已存在")
+
+    try:
+        password = security.decrypt_password(body.password)
+    except Exception as exc:
+        raise BusinessError("密码解密失败，请重新登录") from exc
+
+    password_hash = security.hash_password(password)
+    new_user = User(
+        email=body.email,
+        name=body.email.split("@")[0],
+        password_hash=password_hash,
+        is_active=True,
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+    token = security.create_access_token(subject=str(new_user.id))
+    user = UserInfo(id=str(new_user.id), email=new_user.email, name=new_user.name)
     return ok(LoginResult(token=token, user=user).model_dump())
 
 

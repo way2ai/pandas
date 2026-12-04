@@ -1,3 +1,5 @@
+import { useAuthStore } from "../store/AuthStore";
+
 // 1. 定义后端统一返回的 JSON 结构
 // unknown 作为默认类型，必须要做类型收窄、类型判断之后才能使用。
 interface ApiResponse<T = unknown> {
@@ -17,7 +19,7 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
   // 注入其他请求头
   const locale = localStorage.getItem("locale") || "zh-CN";
   const timestamp = Date.now().toString();
-  const token = localStorage.getItem("token");
+  const token = useAuthStore.getState().token;
   headers.set("X-Way2ai-Locale", locale);
   headers.set("X-Way2ai-Timestamp", timestamp);
   if (token) {
@@ -39,6 +41,8 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
   if (!response.ok) {
     if (response.status === 401) {
       // TODO：无感刷新 token 并二次请求
+
+      useAuthStore.getState().logout();
     }
     throw new Error(`请求失败 （HTTP ${response.status}）`);
   }
@@ -46,6 +50,9 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
   const res: ApiResponse<T> = await response.json();
 
   if (res.code != 0) {
+    if (res.code === 401) {
+      useAuthStore.getState().logout();
+    }
     throw new Error(res.message || "处理失败");
   }
 

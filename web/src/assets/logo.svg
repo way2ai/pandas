@@ -1,0 +1,106 @@
+<svg
+   xmlns:dc="http://purl.org/dc/elements/1.1/"
+   xmlns:cc="http://creativecommons.org/ns#"
+   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+   xmlns:svg="http://www.w3.org/2000/svg"
+   xmlns="http://www.w3.org/2000/svg"
+   id="svg23"
+   version="1.1"
+   viewBox="96 93 189 94">
+  <metadata
+     id="metadata29">
+    <rdf:RDF>
+      <cc:Work
+         rdf:about="">
+        <dc:format>image/svg+xml</dc:format>
+        <dc:type
+           rdf:resource="http://purl.org/dc/dcmitype/StillImage" />
+      </cc:Work>
+    </rdf:RDF>
+  </metadata>
+  <defs
+     id="defs27" />
+  <svg
+     height="100%"
+     width="100%"
+     id="svg2"
+     version="1.1"
+     viewBox="0 0 380 280" />
+  <svg
+     id="svg8"
+     version="1.1"
+     height="91"
+     width="61"
+     y="94.5"
+     x="222.125">
+    <svg
+       id="svg6"
+       version="1.1"
+       width="61"
+       viewBox="0 0 61 91"
+       height="91">
+      <path
+         style="fill:#4f26cc;fill-rule:evenodd"
+         id="path4"
+         d="M 9,14.426829 61,0 48,91 0,76.573171 42,81.012195 51,11.097561 Z" />
+    </svg>
+  </svg>
+  <g
+     transform="translate(252.125)"
+     id="container">
+    <g
+       id="text10"
+       style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+       aria-label="w">
+      <path
+         id="path31"
+         style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+         d="m -123.814,129.8885 -4.104,22.896 h -8.856 l -2.376,-11.628 -2.376,11.628 h -8.856 l -4.212,-22.896 h 6.3 l 2.844,15.768 2.916,-15.372 h 6.804 l 2.88,15.372 2.736,-15.768 z" />
+    </g>
+    <g
+       id="text12"
+       style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+       aria-label="a">
+      <path
+         id="path34"
+         style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+         d="m -106.712,132.5885 h -3.78 v 17.532 h 3.78 z m 9.612,20.196 h -1.26 l -3.816,-1.512 -3.816,1.512 h -12.852 v -22.86 h 20.484 v 20.196 h 2.7 z" />
+    </g>
+    <g
+       id="text14"
+       style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+       aria-label="y">
+      <path
+         id="path37"
+         style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+         d="m -83.7465,150.2285 -6.66,-20.124 h 7.812 l 3.744,10.944 3.852,-10.944 h 8.208 l -10.476,30.636 h -8.532 l 3.708,-10.512 z" />
+    </g>
+    <g
+       id="text16"
+       style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+       aria-label="2">
+      <path
+         id="path40"
+         style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+         d="m -52.033,134.5325 v -12.024 h -9.864 v -2.304 h 17.46 v 16.632 h -9.792 v 13.5 h 10.152 l -1.44,2.268 h -16.38 v -18.072 z" />
+    </g>
+    <g
+       id="text18"
+       style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+       aria-label="a">
+      <path
+         id="path43"
+         style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+         d="m -26.462,132.5885 h -3.78 v 17.532 h 3.78 z m 9.612,20.196 h -1.26 l -3.816,-1.512 -3.816,1.512 h -12.852 v -22.86 h 20.484 v 20.196 h 2.7 z" />
+    </g>
+    <g
+       id="text20"
+       style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+       aria-label="i">
+      <path
+         id="path46"
+         style="font-size:36px;font-family:REEJI-GuangHui-ExtraBoldGB10;fill:#051142;fill-opacity:1"
+         d="m -10.1565,119.5925 h 8.64 v 7.38 h -8.64 z m 0.18,9.468 h 8.316 v 23.724 h -8.316 z" />
+    </g>
+  </g>
+</svg>

@@ -1,111 +1,110 @@
-/* :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
-
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
-
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+:root {
+  /* 页面柔和的浅灰背景底色，衬托白色卡片 */
+  --bg-page: #f1f5f9;
+  /* 页面卡片的白色背景 */
+  --bg-card: #ffffff;
+  /* 品牌主色，用于主按钮、输入框高亮 */
+  --color-primary: #4622c5;
+  /* 品牌主色加深，用于鼠标悬停 */
+  --color-primary-hover: #3b1db8;
+  /* 正文深色，比纯黑更护眼 */
+  --color-text: #0f172a;
+  /* 次文/占位符颜色，主次分明 */
+  --color-muted: #64748b;
+  /* 边框颜色，浅灰色，比 #ccc 更细腻 */
+  --color-border: #cbd5e1;
+  /* 品牌主色的浅色，用于悬停状态 */
+  --color-primary-light: #f5f3ff;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
-}
-
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
+/* * 是通配符选择器，选中页面上所有 HTML 元素；
+::before 和 ::after 选中所有伪元素 */
+*,
+*::before,
+*::after {
+  /* border-box（边框盒模型）：让元素的 width 和 height
+  包含 padding 和 border，防止盒子被内边距撑破 */
   box-sizing: border-box;
 }
 
 body {
+  /* 清除浏览器自带的 8px 外边距 */
   margin: 0;
+  /* 使用系统自带的现代无衬线字体，mac/windows 上都会优先用最好看的原生字体 */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg-page);
+  color: var(--color-text);
 }
 
-h1,
-h2 {
-  font-family: var(--heading);
+/* 按钮 */
+.secondary-btn {
+  /* 上下 0、左右 1rem 内边距，让按钮两侧留白舒适 */
+  padding: 0 1rem;
+  /* 浅色/白色背景，视觉权重低于主按钮 */
+  background-color: #f8fafc;
+  /* 文字用主色，既呼应主题又保持克制 */
+  color: var(--color-primary);
+  /* 浅灰细边框勾勒轮廓 */
+  border: 1px solid var(--color-border);
+  /* 和输入框保持相同的圆角，视觉对齐 */
+  border-radius: 0.5rem;
+  /* 字号稍小一点、微粗，适合功能型小按钮 */
+  font-size: 0.875rem;
   font-weight: 500;
-  color: var(--text-h);
+  /* 强制文字不换行，防止“点击获取验证码 (59s)”折成两行 */
+  white-space: nowrap;
+  /* 鼠标移上去显示手型指针，暗示可点击 */
+  cursor: pointer;
+  /* 让背景色和边框色平滑过渡 */
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
 }
 
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
-  margin: 0;
+/* :not(:disabled) 表示“非禁用状态”，确保按钮禁用时悬停不会变色 */
+.secondary-btn-demo:hover:not(:disabled) {
+  /* 悬停时边框变主色，给用户清晰反馈 */
+  border-color: var(--color-primary);
+  /* 背景微微染上一层极淡的紫色 */
+  background-color: #f5f3ff;
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+.primary-btn {
+  /* 宽度 100% 与上方输入框左右齐平，整体感更强 */
+  width: 100%;
+  /* 上下留白撑开按钮高度 */
+  padding: 0.8rem;
+  /* 去掉默认边框 */
+  border: none;
+  /* 统一圆角 */
+  border-radius: 0.5rem;
+  /* 实心品牌主色，作为全页最高优先级的视觉焦点 */
+  background-color: var(--color-primary);
+  /* 白色文字保证高对比度 */
+  color: #ffffff;
+  /* 字号 1rem、加粗，增强操作信心 */
+  font-size: 1rem;
+  font-weight: 600;
+  /* 手型光标 */
+  cursor: pointer;
+  /* 过渡背景色和轻微位移动画 */
+  transition:
+    background-color 0.2s ease,
+    transform 0.15s ease;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
-} */
+.primary-btn:hover:not(:disabled) {
+  /* 悬停时背景加深 */
+  background-color: var(--color-primary-hover);
+  /* 向上轻浮 1px，增加精致手感 */
+  transform: translateY(-1px);
+}
+
+/* 并集选择器（逗号隔开）：同时给两类按钮统一设置禁用态样式 */
+.primary-btn:disabled,
+.secondary-btn:disabled {
+  /* 降低透明度到 55%，一眼就能看出“当前不可点” */
+  opacity: 0.55;
+  /* 鼠标变成禁止符号，强化不可交互提示 */
+  cursor: not-allowed;
+}

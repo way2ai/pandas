@@ -1,0 +1,100 @@
+.login {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 80vh;
+  padding: 0 1rem;
+}
+
+.login-form {
+  /* 宽度占满父容器，配合下面的 max-width 实现移动端自适应 */
+  width: 100%;
+  /* 限制最大宽度为 400px，大屏幕上不会被拉得很丑 */
+  max-width: 400px;
+  background-color: var(--bg-card);
+  /* 多层柔和阴影：参数依次为 X偏移 Y偏移 模糊半径
+  扩散半径 颜色；rgba 最后一位是透明度 */
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08),
+              0 4px 10px -6px rgba(15, 23, 42, 0.05);
+  padding: 2.5rem 2rem;
+
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto auto auto auto;
+  grid-template-areas:
+    "header header"
+    "userInput userInput"
+    "pwdInput pwdInput"
+    "codeInput getCodeBtn"
+    "loginBtn loginBtn";
+  gap: 1rem;
+  border-radius: 1rem;
+}
+
+.login-header {
+  /* 去掉 p 标签浏览器自带的上下外边距，改由外层 Grid 的 gap 统一控制间距 */
+  margin: 0 0 0.5rem;
+  /* 1.5rem = 24px，和普通正文拉开大小对比 */
+  font-size: 1.5rem;
+  /* 700 对应粗体，强化视觉焦点 */
+  font-weight: 700;
+  /* 文字水平居中 */
+  text-align: center;
+  grid-area: header;
+}
+
+.login-input-user {
+  grid-area: userInput;
+}
+
+.login-input-pwd {
+  grid-area: pwdInput;
+}
+
+.login-input-code {
+  grid-area: codeInput;
+}
+
+.login-btn {
+  grid-area: loginBtn;
+}
+
+.login-getcode-btn {
+  grid-area: getCodeBtn;
+}
+
+.login-form input {
+  /* 宽度占满所在的 Grid 格子 */
+  width: 100%;
+  /* Grid/Flex 子元素默认最小宽度是内容宽度，
+  设 min-width: 0 防止输入框撑破格子 */
+  min-width: 0;
+  /* 上下 0.75rem、左右 1rem 的内边距，让输入区饱满好点 */
+  padding: 0.75rem 1rem;
+  /* 1px 实线浅灰边框，复用 :root 里的边框变量 */
+  border:1px solid var(--color-border);
+  /* 0.5rem（8px）圆角，与外层卡片圆角呼应 */
+  border-radius: 0.5rem;
+  /* 0.95rem 略小于 16px，输入文字显得精致 */
+  font-size: 0.95rem;
+  /* 继承或显式指定正文颜色 */
+  color: var(--color-text);
+  /* 去掉浏览器自带的粗糙默认聚焦外框，方便下面自定义更好看的聚焦态 */
+  outline: none;
+  /* 边框颜色和阴影在 0.2 秒内平滑过渡，避免生硬闪烁 */
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.login-form input::placeholder {
+  /* 用次要文字色，让提示词和用户真正输入的内容区分开 */
+  color: var(--color-muted);
+}
+
+.login-form input:focus {
+  /* 聚焦时边框变成品牌主色，明确提示当前正在输入哪一项 */
+  border-color: var(--color-primary);
+  /* 用 3px 扩散、极低透明度的阴影做出“柔和外发光”效果（Focus Ring） */
+  box-shadow: 0 0 0 3px rgba(70, 34, 197, 0.15);
+}

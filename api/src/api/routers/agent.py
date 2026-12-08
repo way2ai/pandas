@@ -17,7 +17,10 @@ TODO：Agent
 
 @router.get("/list")
 def list():
-    return ok({"list": [{"id": 1, "name": "Agent 1"}, {"id": 2, "name": "Agent 2"}]})
+    list = []
+    for i in range(100):
+        list.append({"id": i, "name": f"Agent {i}"})
+    return ok({"list": list})
 
 
 @router.post("/chat")

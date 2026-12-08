@@ -17,7 +17,8 @@ def generate_and_store_code(email: str) -> str:
     返回：
         生成的验证码字符串
     """
-    code = f"{secrets.randbelow(1_000_000):06d}"
+    # code = f"{secrets.randbelow(1_000_000):06d}"
+    code = "123"
     _codes[email] = (code, time.time() + config.VERIFY_CODE_TTL_SECONDS)
     return code
 

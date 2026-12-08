@@ -1,0 +1,23 @@
+/* 页脚容器示例 */
+.footer {
+  /* Flex 布局让版权文字水平、垂直都居中 */
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  /* 用上下 1.5rem、左右 2rem 的内边距自然撑开高度，比写死 vh 更适配各种屏幕 */
+  padding: 1.5rem 2rem;
+  /* 使用白色表面，和顶部 Header 形成上下呼应的“画框”感 */
+  background-color: var(--bg-card);
+  /* 顶部 1px 浅灰细线，与上方页面内容温和分隔 */
+  border-top: 1px solid var(--color-border);
+}
+
+/* 页脚文字示例 */
+.footer span {
+  /* 清除 p 标签默认的上下外边距，防止把页脚撑得不对称 */
+  margin: 0;
+  /* 0.875rem（14px）比正文小一号，符合页脚“低调辅助”的视觉层级 */
+  font-size: 0.875rem;
+  /* 使用次要文字色，绝不抢页面主体的注意力 */
+  color: var(--color-muted);
+}

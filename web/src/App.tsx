@@ -1,12 +1,12 @@
+import Footer from "@/components/layout/Footer";
+import Header from "@/components/layout/Header";
+import AgentPage from "@/components/pages/agent/AgentPage";
+import Home from "@/components/pages/home/HomePage";
+import Login from "@/components/pages/login/LoginPage";
+import VirtualListPage from "@/demo/memo/VirtualListPageDemo";
 import { Navigate, Route, Routes } from "react-router";
-import AgentPage from "./agent/AgentPage";
 import "./App.css";
-import Footer from "./common/Footer";
-import Header from "./common/Header";
-import Home from "./home/Home";
-import Login from "./login/Login";
-import VirtualListPage from "./memo/VirtualListPageDemo";
-import { useAuthStore } from "./store/AuthStore";
+import { useAuthStore } from "./stores/authStore";
 
 interface RequireAuthProps {
   children: React.ReactNode;
@@ -26,36 +26,38 @@ function RedirectIfAuth({ children }: RequireAuthProps) {
 
 function App() {
   return (
-    <div>
+    <div className="app-layout">
       <Header />
-      <Routes>
-        <Route
-          path="/login"
-          element={
-            <RedirectIfAuth>
-              <Login />
-            </RedirectIfAuth>
-          }
-        />
-        <Route
-          path="/VirtualList"
-          element={
-            <RequireAuth>
-              <VirtualListPage />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/agent"
-          element={
-            <RequireAuth>
-              <AgentPage />
-            </RequireAuth>
-          }
-        />
-        <Route path="/" element={<Home />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <main className="app-main">
+        <Routes>
+          <Route
+            path="/signin"
+            element={
+              <RedirectIfAuth>
+                <Login />
+              </RedirectIfAuth>
+            }
+          />
+          <Route
+            path="/VirtualList"
+            element={
+              <RequireAuth>
+                <VirtualListPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/agent"
+            element={
+              <RequireAuth>
+                <AgentPage />
+              </RequireAuth>
+            }
+          />
+          <Route path="/" element={<Home />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
       <Footer />
     </div>
   );

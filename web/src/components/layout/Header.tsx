@@ -1,8 +1,8 @@
-import logo from "../assets/react.svg";
+import logo from "@/assets/react.svg";
 import "./Header.css";
 
+import { useAuthStore } from "@/stores/authStore";
 import { NavLink, useNavigate } from "react-router";
-import { useAuthStore } from "../store/AuthStore";
 
 interface NavItem {
   path: string;
@@ -20,15 +20,16 @@ export default function Header() {
 
   const handleLogout = () => {
     useAuthStore.getState().logout();
-    navigate("/login");
+    navigate("/signin");
   };
 
   return (
-    <div className="header">
+    <header className="header">
       <div className="logo">
-        <img src={logo}></img>
+        <img src={logo} alt="Logo" />
+        <span>Pandas</span>
       </div>
-      <div className="menu">
+      <nav className="menu">
         {navItems.map((item) => (
           <NavLink
             key={item.path}
@@ -38,17 +39,25 @@ export default function Header() {
             {item.label}
           </NavLink>
         ))}
-        {!user && (
+
+        {user ? (
+          <div className="user-area">
+            <span className="user-name">
+              欢迎，{user.name.length > 3 ? `${user.name.slice(0, 3)}...` : user.name}
+            </span>
+            <button type="button" className="signout-btn" onClick={handleLogout}>
+              登出
+            </button>
+          </div>
+        ) : (
           <NavLink
-            to="/login"
+            to="/signin"
             className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
           >
             登录
           </NavLink>
         )}
-        {user && <p onClick={handleLogout}>登出</p>}
-        {user && <p>欢迎, {user.name}</p>}
-      </div>
-    </div>
+      </nav>
+    </header>
   );
 }

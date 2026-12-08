@@ -1,0 +1,124 @@
+.header {
+  /* sticky 粘性定位：正常随页面滚动，滚到顶部 top: 0 时自动“吸住”不消失 */
+  position: sticky;
+  /* 吸顶距离浏览器顶部 0px */
+  top: 0;
+  /* z-index 控制层级，设 100 确保顶栏盖在页面其他内容上方，不被遮挡 */
+  z-index: 100;
+
+  /* Flex 布局让左右两侧（logo 和 menu）两端对齐、垂直居中 */
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  /* 固定 64px（4rem）是现代 Web 导航栏的黄金高度 */
+  height: 64px;
+  /* 左右留白 2rem，防止内容紧贴屏幕边缘 */
+  padding: 0 2rem;
+
+  /* 85% 不透明的白色背景，透出一点下方滚动过去的内容 */
+  background-color: rgba(255, 255, 255, 0.85);
+  /* 毛玻璃模糊效果：把透过半透明背景看到的底层内容模糊 8px，极有高级感 */
+  backdrop-filter: blur(8px);
+  /* 底部 1px 极浅分割线，让顶栏和页面主体自然区分 */
+  border-bottom: 1px solid var(--color-border);
+}
+
+.logo {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.logo img {
+  height: 28px;
+}
+
+.logo span {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.menu {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+}
+
+/* 导航链接默认态 */
+.nav-link {
+  /* 去掉 a 标签自带的下划线 */
+  text-decoration: none;
+  /* 未选中时用柔和的次要灰，突出当前所在页面 */
+  color: var(--color-muted);
+  /* 上下 0.4rem、左右 0.85rem，撑出类似“药丸/胶囊”的点击热区 */
+  padding: 0.4rem 0.85rem;
+  /* 0.5rem 圆角，配合悬停/激活背景色使用 */
+  border-radius: 0.5rem;
+  /* 中等字重，比普通正文略挺拔 */
+  font-weight: 500;
+  /* 颜色和背景色平滑过渡 */
+  transition: color 0.2s ease, background-color 0.2s ease;
+}
+
+/* 导航链接悬停态 */
+.nav-link:hover {
+  /* 悬停时文字加深为正文主色 */
+  color: var(--color-text);
+  /* 悬停时铺一层极浅的灰色底，明确提示鼠标指到了哪一项 */
+  background-color: var(--bg-page);
+}
+
+/* 导航链接激活态（交集选择器：同时拥有 nav-link-demo 和 active 两个类名时生效） */
+.nav-link.active {
+  /* 文字变成全站统一的主题主色 */
+  color: var(--color-primary);
+  /* 背景铺上主题浅色，形成柔和的“胶囊高亮” */
+  background-color: var(--color-primary-light);
+  /* 字重微加粗，强化当前位置感 */
+  font-weight: 600;
+}
+
+/* 登出按钮示例 */
+.signout-btn {
+  /* 小巧的内边距，不抢导航栏视觉重心 */
+  padding: 0.35rem 0.75rem;
+  /* 透明底 + 细边框（幽灵按钮风格） */
+  background-color: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  /* 默认用次要文字色，保持低调 */
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  cursor: pointer;
+  /* 过渡边框、文字和背景色 */
+  transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+/* 登出按钮悬停态：用红色系暗示“退出/离开”操作 */
+.signout-btn:hover {
+  color: #dc2626;
+  border-color: #fca5a5;
+  background-color: #fef2f2;
+}
+
+/* 用户信息 + 登出按钮的分组容器 */
+.user-area {
+  /* 让用户名和登出按钮横向排成一行并垂直居中 */
+  display: flex;
+  align-items: center;
+  /* 用户名和登出按钮之间留出 0.75rem（12px）的舒适间距 */
+  gap: 0.75rem;
+  /* 左侧加一条细竖线和内边距，把“页面导航”和“用户操作”在视觉上自然分开 */
+  padding-left: 1rem;
+  border-left: 1px solid var(--color-border);
+}
+
+/* 欢迎文字样式 */
+.user-name {
+  /* 略小于正文，显得克制精致 */
+  font-size: 0.875rem;
+  /* 用次要文字色，不抢主导航风头 */
+  color: var(--color-muted);
+}

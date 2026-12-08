@@ -1,5 +1,5 @@
+import { http } from "@/services/request";
 import { useEffect, useState } from "react";
-import { http } from "../utils/request";
 
 interface Item {
   id: number;

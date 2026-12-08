@@ -1,4 +1,4 @@
-import { useAuthStore } from "../store/AuthStore";
+import { useAuthStore } from "@/stores/authStore";
 
 // 1. 定义后端统一返回的 JSON 结构
 // unknown 作为默认类型，必须要做类型收窄、类型判断之后才能使用。

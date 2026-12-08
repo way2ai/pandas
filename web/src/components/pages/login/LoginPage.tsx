@@ -1,14 +1,14 @@
 // **端网页登录：不要用 sha256 签名，优先 RSA 加密密码 + 验证码 + 限流；
 // 内部后台登录，想加可以加，但别指望它防逆向爆破。**
 
+import { http } from "@/services/request";
 import JSEncrypt from "jsencrypt";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { http } from "../utils/request";
 
-import "./Login.css";
+import "./LoginPage.css";
 
-import { useAuthStore } from "../store/AuthStore";
+import { useAuthStore } from "@/stores/authStore";
 
 interface LoginResult {
   token: string;
@@ -74,7 +74,11 @@ export default function Login() {
     }
   };
 
-  const handleLogin = async (): Promise<void> => {
+  const handleLogin = async (e: React.SubmitEvent<HTMLFormElement>): Promise<void> => {
+    // preventDefault()
+    // 阻止浏览器提交表单时“刷新页面”的默认行为，把控制权交回给 React
+    e.preventDefault();
+
     if (!email || !password || !verifyCode) {
       alert("请填写完整的登录信息");
       return;
@@ -110,9 +114,10 @@ export default function Login() {
 
   return (
     <div className="login">
-      <div className="login-form">
+      <form className="login-form" onSubmit={handleLogin}>
         <p className="login-header">登录</p>
         <input
+          required
           className="login-input-user"
           type="text"
           placeholder="邮箱"
@@ -135,13 +140,18 @@ export default function Login() {
           required
           onChange={(e) => setVerifyCode(e.target.value)}
         />
-        <button className="login-get-code" onClick={handleGetCode} disabled={isCounting}>
+        <button
+          type="button"
+          className="secondary-btn login-getcode-btn"
+          onClick={handleGetCode}
+          disabled={isCounting}
+        >
           点击获取验证码 {isCounting && `(${countdown}s)`}
         </button>
-        <button className="login-button" onClick={handleLogin} disabled={isLoggingIn}>
+        <button type="submit" className="primary-btn login-btn" disabled={isLoggingIn}>
           登录
         </button>
-      </div>
+      </form>
     </div>
   );
 }

@@ -1,0 +1,65 @@
+"""
+Pandas API 主入口
+
+FastAPI 应用工厂 + lifespan 启动/关闭管理
+"""
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core import security
+from app.core.response import BusinessError, business_error_handler
+from app.extensions import database
+from app.modules.agent.router import router as agent_router
+from app.modules.auth.router import router as auth_router
+
+
+# @asynccontextmanager 是装饰器语法：
+# 让 lifespan 可以配合 async with 使用
+#
+# FastAPI 在启动时会执行 yield 之前的代码，
+# 关闭时会执行 yield 之后的代码
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 参数名前加下划线 _app 是 Python 约定，表示“框架要求接这个参数，但函数体内用不到它”
+
+    # -- yield 之前的代码（应用启动时执行）--
+    # 加载或创建 RSA 密钥对
+    security.load_or_create_key_pair()
+    # 加载或创建数据库
+    database.load_or_create_database()
+    yield
+
+    # -- yield 之后的代码（应用关闭时执行）--
+    # 这里可以添加其他关闭时需要执行的操作，例如优雅关闭 Redis/DB 连接池等
+    database.engine.dispose()
+
+
+# 应用工厂模式（Application Factory）：用函数创建 app 实例，
+# 方便测试和多环境配置（Flask 也是这个思想）
+def create_app() -> FastAPI:
+    # 通过 lifespan 参数注入生命周期管理，替代已废弃的 @app.on_event("startup")
+    application = FastAPI(title="pandas api", lifespan=lifespan)
+
+    # 注册全局业务异常处理器：代码里任意位置 raise BusinessError 都会被统一转为 JSON 响应
+    application.add_exception_handler(BusinessError, business_error_handler)
+
+    # 注册 CORS 中间件，允许前端 Vite 开发服务器跨域调用
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173"],  # vite 默认端口
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # 统一挂载各个业务模块的路由，未来新增模块只需在这里加一行 include_router
+    application.include_router(agent_router, prefix="/api")
+    application.include_router(auth_router, prefix="/api")
+
+    return application
+
+
+# 模块级变量 app，供 uvicorn app.main:app 加载启动
+app = create_app()

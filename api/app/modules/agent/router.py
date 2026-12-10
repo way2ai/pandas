@@ -1,11 +1,17 @@
+"""
+Agent 业务模块路由封装
+"""
+
 from fastapi import APIRouter
 
-from api.response import ok
+from app.core.response import ok
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
 
 """
+Agent 业务路由
+
 TODO：Agent
 1. 流式（SSE） & 非流式接口
 2. 兼容多种聊天模型格式（OpenAI、Authoripic）

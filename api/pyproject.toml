@@ -18,12 +18,20 @@ dependencies = [
     "uvicorn[standard]>=0.55.0",
 ]
 
-[project.scripts]
-api = "api:main"
+# [project.scripts]
+# api = "api:main"
 
-[build-system]
-requires = ["uv_build>=0.12.3,<0.13.0"]
-build-backend = "uv_build"
+# [build-system]
+# requires = ["uv_build>=0.12.3,<0.13.0"]
+# build-backend = "uv_build"
+# 注释原来的 [project.scripts] 和 [build-system] 两段，
+# 因为 FastAPI 服务是通过 uvicorn 启动的应用，不是需要打包发布的库。
+
+# [tool.uv] 是 uv 专属配置块
+[tool.uv]
+# package = false 明确告诉 uv：不要尝试把当前项目打包安装进虚拟环境，
+# 只负责管理 dependencies 里的第三方依赖即可。
+package = false
 
 [dependency-groups]
 dev = [

@@ -1,7 +1,7 @@
 import secrets
 import time
 
-from . import config
+from .src.api import config
 
 """
 TODO：单进程内存 dict 只适合本地联调；多副本部署或重启后验证码会丢，生产请换 Redis（带 TTL）。

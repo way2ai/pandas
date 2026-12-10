@@ -7,7 +7,7 @@ from argon2.exceptions import InvalidHash, VerifyMismatchError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from . import config
+from .src.api import config
 
 
 def _generate_key_pair() -> tuple[bytes, bytes]:

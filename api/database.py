@@ -5,8 +5,8 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from . import config
 from .models import Base
+from .src.api import config
 
 config.DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 

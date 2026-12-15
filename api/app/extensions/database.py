@@ -1,47 +1,44 @@
-"""
-数据库封装
+from collections.abc import (
+    AsyncGenerator,  # 异步生成器的类型注解（对应 async def + yield）
+)
 
-SQLAlchemy:
-engine: 数据库引擎
-    1. 管理数据库连接池和事务
-SessionLocal: 数据库会话工厂
-    1. 提供对数据库会话的生命周期管理，如创建和关闭会话
-"""
-
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,  # 异步数据库会话类型
+    async_sessionmaker,  # 异步会话工厂
+    create_async_engine,  # 创建异步数据库引擎
+)
 
 from app.configs import settings
 from app.models import Base
 
-settings.DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+# 创建异步引擎，按设计文档配好连接池（短事务原则：20 核心 + 10 溢出 = 最多 30 连接）
+engine = create_async_engine(
+    settings.DATABASE_URL,  # 连接串前缀必须是 postgresql+asyncpg://
+    pool_size=20,  # 常驻连接池大小
+    max_overflow=10,  # 高峰期最多临时多开 10 个连接
+    pool_pre_ping=True,  # 每次借连接前先发轻探针检查连接是否存活，防止 PG 重启后拿死连接报错
+    pool_recycle=3600,  # 连接最长存活 1 小时自动回收重建
+)
 
-# 参数：
-# settings.DATABASE_URL: 数据库连接 URL
-# connect_args={"check_same_thread": False}: SQLite 特有参数，允许多线程访问数据库
-engine = create_engine(settings.DATABASE_URL, connect_args={"check_same_thread": False})
-
-# 参数：
-# bind=engine: 绑定的数据库引擎
-SessionLocal = sessionmaker(bind=engine)
-
-
-def get_db():
-    """
-    获取数据库会话
-
-    yield + finally: 确保数据库会话在使用后被正确关闭，
-    因为数据库会话需要在使用后关闭，使用yield可以配合finally确保会话被正确关闭，而return无法实现这一点
-    """
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+# 创建异步会话工厂（后续工作流引擎里也会直接调用 AsyncSessionLocal() 开独立短事务！）
+AsyncSessionLocal = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    # 关键避坑！默认 True 会在 commit() 后清空对象属性缓存；
+    # 在异步模式下再读取 user.id 会触发隐式同步查询直接报 MissingGreenlet 错误，所以异步必须设 False！
+    expire_on_commit=False,
+)
 
 
-def load_or_create_database():
-    """
-    创建数据库表，如果表不存在则创建
-    """
-    Base.metadata.create_all(engine)
+# 异步生成器依赖：给 FastAPI 的 Depends(get_db) 使用
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    # async with 是异步上下文管理器：退出代码块时无论正常还是抛异常，都会自动 await session.close() 归还连接
+    async with AsyncSessionLocal() as session:
+        yield session
+
+
+async def load_or_create_database() -> None:
+    # engine.begin() 自动开启并提交事务，拿到异步连接 conn
+    async with engine.begin() as conn:
+        # Base.metadata.create_all 是同步建表方法，异步连接通过 run_sync 安全桥接执行它
+        await conn.run_sync(Base.metadata.create_all)

@@ -1,54 +1,37 @@
-"""
-缓存封装
+import secrets  # 安全随机数与防时序攻击比对工具
 
-单进程内存 dict 只适合本地联调；
-TODO:多副本部署或重启后验证码会丢，生产请换 Redis（带 TTL）。
-"""
-
-import secrets
-import time
+import redis.asyncio as redis  # 导入 redis 官方自带的异步子模块
 
 from app.configs import settings
 
-# 内存缓存，用于存储邮箱验证码及其过期时间，
-# 格式为 {email: (code, expire_at)}
-_codes: dict[str, tuple[str, float]] = {}
+# 创建全局异步 Redis 客户端（内部自带异步连接池，不要每次请求都重新创建！）
+redis_client = redis.from_url(
+    settings.REDIS_URL,
+    decode_responses=True,  # 重要！自动把 Redis 返回的字节 b"123" 解码成字符串 "123"
+)
+
+# 统一给 Redis Key 加业务前缀，防止不同模块的 Key 命名冲突（Redis 最佳实践）
+VERIFY_CODE_PREFIX = "auth:verify_code:"
 
 
-def generate_and_store_code(email: str) -> str:
-    """
-    生成验证码并存储在内存中，带过期时间。
-    参数：
-        email: 邮箱地址
-    返回：
-        生成的验证码字符串
-    """
-    # code = f"{secrets.randbelow(1_000_000):06d}"
-    code = "123"
-    # 设置验证码及过期时间
-    _codes[email] = (code, time.time() + settings.VERIFY_CODE_TTL_SECONDS)
+async def generate_and_store_code(email: str) -> str:
+    code = "123"  # 开发期固定方便调试，生产可改回 secrets 6 位随机数
+    key = f"{VERIFY_CODE_PREFIX}{email}"
+    # await 等待异步网络 I/O；ex 参数设置秒级过期时间（TTL），到期 Redis 自动删除
+    await redis_client.set(key, code, ex=settings.VERIFY_CODE_TTL_SECONDS)
     return code
 
 
-def verify_code(email: str, code: str) -> bool:
-    """
-    验证邮箱对应的验证码是否正确且未过期，正确则一次性使用。
-    参数：
-        email: 邮箱地址
-        code: 用户输入的验证码
-    返回：
-        True 表示验证码正确且未过期，False 表示验证码错误或已过期。
-    """
-    # 从内存缓存中获取验证码记录
-    # 使用一次后删除（原子操作，避免Check-Then-Act竞态条件）
-    record = _codes.pop(email, None)
-    if not record:
+async def verify_code(email: str, code: str) -> bool:
+    key = f"{VERIFY_CODE_PREFIX}{email}"
+    # getdel（Redis 6.2+）：原子性地“读取并删除”该 Key，防止两个并发请求同时读到同一个验证码
+    expected_code = await redis_client.getdel(key)
+    if not expected_code:
         return False
-
-    # 如果验证码记录存在，解包出验证码和过期时间
-    expected_code, expire_at = record
-    if time.time() > expire_at:
-        # 验证码已过期
-        return False
-    # 验证码未过期，进行比对
+    # compare_digest 常量时间比对，防止时序侧信道攻击
     return secrets.compare_digest(expected_code, code)
+
+
+async def close_redis() -> None:
+    # 应用关闭时优雅释放 Redis 连接池（在 main.py 的 lifespan 里调用）
+    await redis_client.aclose()

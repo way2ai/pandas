@@ -29,12 +29,15 @@ async def lifespan(app: FastAPI):
     # 加载或创建 RSA 密钥对
     security.load_or_create_key_pair()
     # 加载或创建数据库
-    database.load_or_create_database()
+    # load_or_create_database 现在是协程函数，必须 await 才会真正建表！
+    # （如果不写 await，Python 只会返回一个 coroutine 对象并报 RuntimeWarning，表根本不会创建）
+    await database.load_or_create_database()
     yield
 
     # -- yield 之后的代码（应用关闭时执行）--
-    # 这里可以添加其他关闭时需要执行的操作，例如优雅关闭 Redis/DB 连接池等
-    database.engine.dispose()
+    # 异步引擎的 dispose() 也是协程方法，关闭时优雅释放 PG 和 Redis 连接池
+    await database.engine.dispose()
+    await database.close_redis()
 
 
 # 应用工厂模式（Application Factory）：用函数创建 app 实例，

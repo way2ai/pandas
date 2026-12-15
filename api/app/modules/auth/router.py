@@ -7,7 +7,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import security
 from app.core.deps import get_current_user
@@ -41,25 +41,25 @@ def get_code(body: GetCodeRequest):
 
 
 @router.post("/signin")
-def signin(
+async def signin(
     body: LoginRequest,
     # Depends(get_db) 告诉 FastAPI：
     # 请求进来前先执行 get_db() 拿到 db 会话，请求结束后自动关闭
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     # Router 层只做三件事：接参数 -> 调 Service -> 包装成统一响应
-    result = service.signin_user(db, body)
+    result = await service.signin_user(db, body)
     return ok(result.model_dump())
 
 
 @router.post("/signup")
-def signup(body: LoginRequest, db: Annotated[Session, Depends(get_db)]):
-    result = service.signup_user(db, body)
+async def signup(body: LoginRequest, db: Annotated[AsyncSession, Depends(get_db)]):
+    result = await service.signup_user(db, body)
     return ok(result.model_dump())
 
 
 @router.get("/me")
-def me(current_user: Annotated[User, Depends(get_current_user)]):
+async def me(current_user: Annotated[User, Depends(get_current_user)]):
 
     user = UserInfo(
         id=str(current_user.id), email=current_user.email, name=current_user.name

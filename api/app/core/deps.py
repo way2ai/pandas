@@ -9,7 +9,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import Depends, Header
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import security
 from app.core.response import BusinessError
@@ -17,8 +17,8 @@ from app.extensions.database import get_db
 from app.models import User
 
 
-def get_current_user(
-    db: Annotated[Session, Depends(get_db)],
+async def get_current_user(
+    db: Annotated[AsyncSession, Depends(get_db)],
     authorization: Annotated[str | None, Header(alias="X-Way2AI-Authorization")] = None,
 ) -> User:
     """
@@ -56,7 +56,7 @@ def get_current_user(
     except (ValueError, KeyError) as exc:
         raise BusinessError("Invalid token", code=401) from exc
     # 从数据库中获取用户对象
-    user = db.get(User, user_id)
+    user = await db.get(User, user_id)
     if user is None or not user.is_active:
         # 如果用户不存在或未激活，抛出异常
         raise BusinessError("User not found or inactive", code=401)

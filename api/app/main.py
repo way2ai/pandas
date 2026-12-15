@@ -14,6 +14,7 @@ from app.core.response import BusinessError, business_error_handler
 from app.extensions import database
 from app.modules.agent.router import router as agent_router
 from app.modules.auth.router import router as auth_router
+from app.modules.workflow.router import router as workflow_router
 
 
 # @asynccontextmanager 是装饰器语法：
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
     # 统一挂载各个业务模块的路由，未来新增模块只需在这里加一行 include_router
     application.include_router(agent_router, prefix="/api")
     application.include_router(auth_router, prefix="/api")
+    application.include_router(workflow_router, prefix="/api")
 
     return application
 

@@ -44,5 +44,20 @@ class CreatedAtMixin:
     """
 
     created_at: Mapped[datetime.datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.UTC)
+        DateTime(timezone=True),  # 时区信息，确保存储为 UTC 时间
+        default=lambda: datetime.datetime.now(datetime.UTC),
+    )
+
+
+class UpdatedAtMixin:
+    """
+    提供 updated_at 字段的 Mixin
+    """
+
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        # default：插入新记录时的默认值（用 lambda 保证每次插入取当前最新时间，而不是程序启动时间）
+        default=lambda: datetime.datetime.now(datetime.UTC),
+        # onupdate：通过 ORM 更新该记录时，SQLAlchemy 自动刷新为当前 UTC 时间
+        onupdate=lambda: datetime.datetime.now(datetime.UTC),
     )

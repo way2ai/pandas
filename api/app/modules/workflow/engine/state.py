@@ -18,4 +18,4 @@ class WorkflowState(TypedDict):
     # operator.add 是加法函数：每个节点返回 {"step_count": 1}，LangGraph 自动累加，用于拦截 >50 步
     step_count: Annotated[int, operator.add]
     # End 节点最终汇总的输出
-    final_output: dict[str, Any]
+    final_output: Annotated[dict[str, Any], merge_dict]

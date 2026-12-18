@@ -15,6 +15,15 @@ VERIFY_CODE_PREFIX = "auth:verify_code:"
 
 
 async def generate_and_store_code(email: str) -> str:
+    """
+    为指定邮箱生成验证码并存入 Redis，同时设置过期时间（TTL）。
+
+    参数:
+        email: 接收验证码的用户邮箱
+
+    返回:
+        生成的验证码字符串
+    """
     code = "123"  # 开发期固定方便调试，生产可改回 secrets 6 位随机数
     key = f"{VERIFY_CODE_PREFIX}{email}"
     # await 等待异步网络 I/O；ex 参数设置秒级过期时间（TTL），到期 Redis 自动删除
@@ -23,6 +32,16 @@ async def generate_and_store_code(email: str) -> str:
 
 
 async def verify_code(email: str, code: str) -> bool:
+    """
+    校验邮箱验证码是否正确，验证时原子读取并删除 Redis 中的记录（一次性有效）。
+
+    参数:
+        email: 待校验的用户邮箱
+        code: 用户提交的验证码字符串
+
+    返回:
+        验证码存在且匹配时返回 True，否则返回 False
+    """
     key = f"{VERIFY_CODE_PREFIX}{email}"
     # getdel（Redis 6.2+）：原子性地“读取并删除”该 Key，防止两个并发请求同时读到同一个验证码
     expected_code = await redis_client.getdel(key)
@@ -33,5 +52,11 @@ async def verify_code(email: str, code: str) -> bool:
 
 
 async def close_redis() -> None:
+    """
+    关闭全局异步 Redis 客户端并释放底层连接池（在应用关闭时调用）。
+
+    返回:
+        None
+    """
     # 应用关闭时优雅释放 Redis 连接池（在 main.py 的 lifespan 里调用）
     await redis_client.aclose()

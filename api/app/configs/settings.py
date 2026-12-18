@@ -26,29 +26,45 @@ class Settings(BaseSettings):
     VERIFY_CODE_TTL_SECONDS: int = 300
 
     # ---- 数据库与 Redis（必填或给本地默认值，对应 .env 里的同名键）----
-    DATABASE_URL: str = (
-        "postgresql+asyncpg://pandas:pandas_db_password@localhost:5432/pandas"
-    )
-    REDIS_URL: str = "redis://:pandas_redis_password@localhost:6379/0"
+    DATABASE_URL: str = "postgresql+asyncpg://pandas:123@localhost:5432/pandas"
+    REDIS_URL: str = "redis://:123@localhost:6379/0"
 
     # ---- LLM 默认配置（从 .env 读取，别再把真实 Key 写死在代码里）----
     LLM_API_KEY: str = ""
-    LLM_BASE_URL: str = "https://api.openai.com/v1"
-    LLM_DEFAULT_MODEL: str = "gpt-4o-mini"
+    LLM_BASE_URL: str = "https://api.moonshot.cn/v1"
+    LLM_DEFAULT_MODEL: str = "kimi-k3"
 
     # @property 装饰器：把方法伪装成只读属性，访问 settings.KEYS_DIR 时动态计算，不用加括号 ()
     @property
     def KEYS_DIR(self) -> Path:
+        """
+        获取 RSA 密钥文件的存放目录路径。
+
+        返回:
+            密钥目录的 Path 对象（api/.keys）
+        """
         return BASE_DIR / ".keys"
 
     # PRIVATE_KEY_PATH (私钥文件路径)
     @property
     def PRIVATE_KEY_PATH(self) -> Path:
+        """
+        获取 RSA 私钥文件的完整路径。
+
+        返回:
+            私钥文件的 Path 对象（api/.keys/private_key.pem）
+        """
         return self.KEYS_DIR / "private_key.pem"
 
     # PUBLIC_KEY_PATH (公钥文件路径)
     @property
     def PUBLIC_KEY_PATH(self) -> Path:
+        """
+        获取 RSA 公钥文件的完整路径。
+
+        返回:
+            公钥文件的 Path 对象（api/.keys/public_key.pem）
+        """
         return self.KEYS_DIR / "public_key.pem"
 
 

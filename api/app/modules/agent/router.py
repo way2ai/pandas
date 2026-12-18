@@ -23,6 +23,12 @@ TODO：Agent
 
 @router.get("/list")
 def list():
+    """
+    获取 Agent 列表接口（当前返回模拟数据）。
+
+    返回:
+        统一成功响应字典，data 中包含 Agent 列表
+    """
     list = []
     for i in range(100):
         list.append({"id": i, "name": f"Agent {i}"})
@@ -31,4 +37,10 @@ def list():
 
 @router.post("/chat")
 def chat():
+    """
+    Agent 对话接口（占位接口，待实现流式/非流式聊天逻辑）。
+
+    返回:
+        统一成功响应字典，data 为 None
+    """
     return ok(None)

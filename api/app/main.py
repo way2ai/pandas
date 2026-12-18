@@ -24,6 +24,15 @@ from app.modules.workflow.router import router as workflow_router
 # 关闭时会执行 yield 之后的代码
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """
+    FastAPI 应用生命周期管理器：启动时初始化密钥与数据库，关闭时释放数据库与 Redis 连接池。
+
+    参数:
+        app: FastAPI 应用实例（由框架自动传入）
+
+    返回:
+        AsyncGenerator: 在 yield 处将控制权交给应用运行阶段
+    """
     # 参数名前加下划线 _app 是 Python 约定，表示“框架要求接这个参数，但函数体内用不到它”
 
     # -- yield 之前的代码（应用启动时执行）--
@@ -44,6 +53,12 @@ async def lifespan(app: FastAPI):
 # 应用工厂模式（Application Factory）：用函数创建 app 实例，
 # 方便测试和多环境配置（Flask 也是这个思想）
 def create_app() -> FastAPI:
+    """
+    应用工厂函数：创建并配置 FastAPI 实例（注册生命周期、异常处理器、CORS 中间件和业务路由）。
+
+    返回:
+        配置完成的 FastAPI 应用实例
+    """
     # 通过 lifespan 参数注入生命周期管理，替代已废弃的 @app.on_event("startup")
     application = FastAPI(title="pandas api", lifespan=lifespan)
 

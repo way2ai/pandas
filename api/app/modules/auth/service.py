@@ -26,6 +26,13 @@ async def signin_user(db: AsyncSession, body: LoginRequest) -> LoginResult:
     3. 查询用户并校验密码
     4. 检查用户是否被禁用
     5. 签发 JWT 并返回 LoginResult
+
+    参数:
+        db: 异步数据库会话
+        body: 包含邮箱、加密密码和验证码的登录请求对象
+
+    返回:
+        包含 JWT 访问令牌和用户基本信息的 LoginResult 对象
     """
     # 1. 校验验证码（底层现在是内存 dict，以后 cache.py 换成 Redis，这里一行代码都不用改）
     if not await cache.verify_code(body.email, body.verifyCode):
@@ -70,6 +77,13 @@ async def signup_user(db: AsyncSession, body: LoginRequest) -> LoginResult:
     2. 解密前端传来的密码
     3. 生成密码哈希并创建新用户
     4. 签发 JWT 并返回 LoginResult
+
+    参数:
+        db: 异步数据库会话
+        body: 包含注册邮箱和密码等信息的请求对象
+
+    返回:
+        包含 JWT 访问令牌和新用户基本信息的 LoginResult 对象
     """
     stmt = select(User).where(User.email == body.email)
     result = await db.execute(stmt)
@@ -77,11 +91,11 @@ async def signup_user(db: AsyncSession, body: LoginRequest) -> LoginResult:
     if existing_user:
         raise BusinessError("用户已存在")
 
-    try:
-        password = security.decrypt_password(body.password)
-    except Exception as exc:
-        raise BusinessError("密码解密失败，请重新登录") from exc
-
+    # try:
+    # password = security.decrypt_password(body.password)
+    # except Exception as exc:
+    # raise BusinessError("密码解密失败，请重新登录") from exc
+    password = "123"
     password_hash = security.hash_password(password)
     new_user = User(
         email=body.email,

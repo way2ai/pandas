@@ -1,0 +1,51 @@
+from app.core.model_runtime.llm_client import stream_chat
+from app.modules.workflow.engine.state import WorkflowState
+from app.modules.workflow.engine.template import render_template
+from pydantic import BaseModel, Field
+
+from .base_node import BaseNode, NodeContext
+
+
+class ModelParams(BaseModel):
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    top_p: float | None = Field(default=None, ge=0.0, le=1.0)
+    # ...
+
+
+class LlmNodeConfig(BaseModel):
+    model_id: str = Field(..., min_length=1)
+    model_params: ModelParams = Field(default_factory=ModelParams)
+    system_prompt: str = Field(default="", max_length=2000)
+    user_prompt: str = Field(..., min_length=1, max_length=2000)
+    timeout_sec: int = Field(default=60, ge=1, le=300)
+    retry_count: int = Field(default=0, ge=0, le=3)
+    separate_reasoning: bool = True
+
+
+class LlmNode(BaseNode):
+    def __init__(self, node_id, config):
+        super().__init__(node_id, config)
+        self.cfg = LlmNodeConfig.model_validate(config)
+
+    async def execute(self, state: WorkflowState, ctx: NodeContext):
+        system_prompt = render_template(self.cfg.system_prompt, state["node_outpus"])
+        user_prompt = render_template(self.cfg.user_prompt, state["node_outputs"])
+
+        async def _on_chunk(chunk_type: str, delta: str) -> None:
+            await ctx.on_llm_chunk(self.node_id, chunk_type, delta)
+
+        res = await stream_chat(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            model_id=self.cfg.model_id,
+            temperature=self.cfg.model_params.temperature,
+            top_p=self.cfg.model_params.top_p,
+            timeout_sec=self.cfg.timeout_sec,
+            separate_reasoning=self.cfg.separate_reasoning,
+            on_chunk=_on_chunk if ctx.on_llm_chunk is not None else None,
+        )
+        return {
+            "reasoning_content": res.reasoning_content,
+            "text": res.text,
+            "usage": res.usage,
+        }

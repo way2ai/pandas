@@ -32,12 +32,24 @@ AsyncSessionLocal = async_sessionmaker(
 
 # 异步生成器依赖：给 FastAPI 的 Depends(get_db) 使用
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    """
+    FastAPI 依赖注入用的异步数据库会话生成器，每个请求自动获取并在结束后归还连接。
+
+    返回:
+        AsyncGenerator[AsyncSession, None]: 每次 yield 一个异步数据库会话对象
+    """
     # async with 是异步上下文管理器：退出代码块时无论正常还是抛异常，都会自动 await session.close() 归还连接
     async with AsyncSessionLocal() as session:
         yield session
 
 
 async def load_or_create_database() -> None:
+    """
+    初始化数据库结构：按 SQLAlchemy ORM 模型定义创建所有尚未存在的数据表。
+
+    返回:
+        None
+    """
     # engine.begin() 自动开启并提交事务，拿到异步连接 conn
     async with engine.begin() as conn:
         # Base.metadata.create_all 是同步建表方法，异步连接通过 run_sync 安全桥接执行它

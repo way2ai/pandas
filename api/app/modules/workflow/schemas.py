@@ -54,3 +54,7 @@ class WorkflowListResult(BaseModel):
     items: list[WorkflowListItem]
     used: int
     limit: int
+
+
+class WorkflowValidateRequest(BaseModel):
+    draft_graph: dict[str, Any] | None = None

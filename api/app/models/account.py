@@ -10,7 +10,7 @@ RBAC（Role-Based Access Control）模型，用于基于角色的权限管理
 """
 
 from sqlalchemy import Column, ForeignKey, Table, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, CreatedAtMixin, DescriptionMixin, IdMixin
 
@@ -32,13 +32,6 @@ class User(IdMixin, CreatedAtMixin, Base):
     password_hash: Mapped[str] = mapped_column()
     is_active: Mapped[bool] = mapped_column(default=True)
 
-    # 关系定义
-    # Mapped 表示关系类型映射，relationship 用于定义关联关系
-    # secondary 表示中间表，back_populates 表示双向关联字段名称
-    roles: Mapped[list["Role"]] = relationship(
-        secondary="user_roles", back_populates="users"
-    )
-
 
 class Role(IdMixin, DescriptionMixin, Base):
     """
@@ -48,13 +41,6 @@ class Role(IdMixin, DescriptionMixin, Base):
     __tablename__ = "roles"
 
     name: Mapped[str] = mapped_column(unique=True)
-
-    users: Mapped[list["User"]] = relationship(
-        secondary="user_roles", back_populates="roles"
-    )
-    permissions: Mapped[list["Permission"]] = relationship(
-        secondary="role_permissions", back_populates="roles"
-    )
 
 
 class Permission(IdMixin, DescriptionMixin, Base):
@@ -66,10 +52,6 @@ class Permission(IdMixin, DescriptionMixin, Base):
 
     resource: Mapped[str] = mapped_column()
     action: Mapped[str] = mapped_column()
-
-    roles: Mapped[list["Role"]] = relationship(
-        secondary="role_permissions", back_populates="permissions"
-    )
 
     # resource, action 联合唯一
     __table_args__ = (

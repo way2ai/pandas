@@ -1,0 +1,253 @@
+"""
+
+三大原则：
+1. 短事务原则
+2. 同步磁盘 I/O 不阻塞事件循环
+3. finally: await sse.close() 兜底铁律
+
+短事务：
+    - 一次工作流可能跑 30~60 秒（在等 LLM 输出）。如果从头到尾捏着路由注入的 db 不放，并发一高数据库连接池瞬间就被占光！
+    - 正确做法：用 AsyncSessionLocal() 开极短的独立事务
+
+同步磁盘 I/O 不阻塞事件循环（asyncio.to_thread）：
+    - trace_storage.save_json(...) 是同步写磁盘函数
+    - await asyncio.to_thread(trace_storage.save_json, key, data)
+    可以把它丢给后台线程池执行
+
+finally: await sse.close() 兜底铁律
+    - 无论工作流成功、节点报错、还是前端断开取消（asyncio.CancelledError）
+    - finally 里必须调用 await sse.close()，否则前端的 SSE 连接会永远挂死！
+"""
+
+import asyncio
+import datetime
+import time
+import uuid
+from typing import Any
+
+from app.extensions.database import AsyncSessionLocal
+from app.extensions.storage import trace_storage
+from app.models.workflow import WorkflowRun
+from app.modules.workflow.engine.compiler import compile_graph
+from app.modules.workflow.engine.nodes import NodeContext
+from app.modules.workflow.engine.sse import SSEStream
+from app.modules.workflow.engine.validator import GraphDSL
+from sqlalchemy import update
+
+# 敏感 HTTP 头名称集合（全小写匹配，对照 workflow.md 安全要求：落盘前自动打码）
+SENSITIVE_KEYS = {"authorization", "cookie", "set-cookie", "x-api-key", "api-key"}
+# 异常信息最大落库长度（4KB，防超长堆栈撑爆数据库字段）
+MAX_ERROR_LEN = 4000
+
+
+def _mask_sensitive(obj: Any) -> Any:
+    """递归遍历字典/列表，对敏感 Header 字段值打码为 '***'（不修改原对象）"""
+    if isinstance(obj, dict):
+        return {
+            k: ("***" if k.lower() in SENSITIVE_KEYS else _mask_sensitive(v))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_mask_sensitive(item) for item in obj]
+    return obj
+
+
+async def create_run_record(
+    *,
+    team_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    inputs: dict[str, Any],
+    trigger_type: str = "debug",
+    end_user_id: str | None = None,
+    session_id: str | None = None,
+) -> uuid.UUID:
+    """
+    独立短事务 1：工作流启动前在 workflow_runs 表插入一条 status='running' 记录。
+
+    返回:
+        新建运行实例的 UUID（同时作为 run_id 与 LangGraph thread_id）
+    """
+    run_id = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        run = WorkflowRun(
+            id=run_id,
+            team_id=team_id,
+            workflow_id=workflow_id,
+            trigger_type=trigger_type,
+            end_user_id=end_user_id,
+            session_id=session_id,
+            status="running",
+            inputs=inputs,
+        )
+        db.add(run)
+        await db.commit()
+    return run_id
+
+
+async def _finish_run_record(
+    run_id: uuid.UUID,
+    *,
+    status: str,
+    outputs: dict[str, Any] | None = None,
+    error_message: str | None = None,
+    trace_object_key: str | None = None,
+    total_steps: int = 0,
+    total_tokens_in: int = 0,
+    total_tokens_out: int = 0,
+    duration_ms: int = 0,
+) -> None:
+    """
+    独立短事务 2：工作流到达终态（succeeded / failed / cancelled）时回写汇总指标。
+    """
+    async with AsyncSessionLocal() as db:
+        # update(WorkflowRun).where(...).values(...) 直接发单条 UPDATE SQL，无需先 SELECT
+        stmt = (
+            update(WorkflowRun)
+            .where(WorkflowRun.id == run_id)
+            .values(
+                status=status,
+                outputs=outputs,
+                error_message=error_message[:MAX_ERROR_LEN] if error_message else None,
+                trace_object_key=trace_object_key,
+                total_steps=total_steps,
+                total_tokens_in=total_tokens_in,
+                total_tokens_out=total_tokens_out,
+                duration_ms=duration_ms,
+                finished_at=datetime.datetime.now(datetime.UTC),
+            )
+        )
+        await db.execute(stmt)
+        await db.commit()
+
+
+async def execute_workflow_run(
+    *,
+    run_id: uuid.UUID,
+    team_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    dsl: GraphDSL,
+    inputs: dict[str, Any],
+    sse: SSEStream,
+) -> None:
+    # 局部变量
+    run_id_str = str(run_id)
+    trace_key = f"{team_id}/{workflow_id}/{run_id_str}.json"
+    t0 = time.perf_counter()
+    trace_events: list[dict[str, Any]] = []
+    stats = {"tokens_in": 0, "tokens_out": 0, "failed_node_id": None}
+
+    # trace_events / stats / sse ---
+    async def on_event(event: str, data: dict[str, Any]) -> None:
+        # 1. 记录节点运行轨迹（后续落盘供“查看节点明细”使用）
+        trace_events.append({"event": event, "ts": int(time.time()), "data": data})
+
+        # 2. 如果节点完成了且带了 LLM usage，把输入/输出 token 累加到统计字典
+        if event == "node_finished":
+            usage = data.get("usage")
+            if isinstance(usage, dict):
+                stats["tokens_in"] += int(usage.get("prompt_tokens") or 0)
+                stats["tokens_out"] += int(usage.get("completion_tokens") or 0)
+        # 3. 如果节点失败了，记住是哪个节点挂的，最后放进 run_failed 事件里
+        elif event == "node_failed":
+            stats["failed_node_id"] = data.get("node_id")
+
+        # 4. 实时推进 SSE 队列给前端画布点亮
+        await sse.emit(event, data)
+
+    async def on_llm_chunk(node_id: str, chunk_type: str, delta: str) -> None:
+        await sse.emit(
+            "llm_chunk",
+            {
+                "run_id": run_id_str,
+                "node_id": node_id,
+                "chunk_type": chunk_type,
+                "delta": delta,
+            },
+        )
+
+    # --- 第 3 层（缩进 4 格）：跑图 + 落盘 + 异常兜底 + finally 必关 SSE ---
+    try:
+        await sse.emit(
+            "run_started",
+            {
+                "run_id": run_id_str,
+                "started_at": datetime.datetime.now(datetime.UTC).isoformat(),
+            },
+        )
+        # 6 步：compile_graph -> ainvoke -> save_json -> _finish_run_record -> emit run_finished）放进来！
+
+        # 1. 构造运行上下文并动态编译 LangGraph
+        ctx = NodeContext(run_id=run_id_str, on_llm_chunk=on_llm_chunk)
+        graph = compile_graph(dsl, ctx, on_event=on_event)
+
+        # 2. 执行整张工作流图
+        final_state = await graph.ainvoke(
+            {"inputs": inputs, "node_outputs": {}, "step_count": 0, "final_output": {}}
+        )
+
+        # 3. 汇总耗时与最终输出（如果没有 end 节点导致 final_output 为空，则兜底返回 node_outputs）
+        duration_ms = int((time.perf_counter() - t0) * 1000)
+        final_outputs = final_state["final_output"] or final_state["node_outputs"]
+
+        # 4. 敏感头脱敏后，用线程池异步落盘 Trace JSON（不阻塞主事件循环）
+        await asyncio.to_thread(
+            trace_storage.save_json,
+            trace_key,
+            _mask_sensitive({"run_id": run_id_str, "events": trace_events}),
+        )
+
+        # 5. 短事务回写 PG 终态
+        await _finish_run_record(
+            run_id,
+            status="succeeded",
+            outputs=final_outputs,
+            trace_object_key=trace_key,
+            total_steps=final_state["step_count"],
+            total_tokens_in=stats["tokens_in"],
+            total_tokens_out=stats["tokens_out"],
+            duration_ms=duration_ms,
+        )
+
+        # 6. 推送 run_finished 事件给前端展示最终结果与总消耗
+        await sse.emit(
+            "run_finished",
+            {
+                "run_id": run_id_str,
+                "outputs": final_outputs,
+                "total_steps": final_state["step_count"],
+                "total_tokens_in": stats["tokens_in"],
+                "total_tokens_out": stats["tokens_out"],
+                "total_cost_usd": "0",
+                "duration_ms": duration_ms,
+            },
+        )
+    except asyncio.CancelledError:
+        duration_ms = int((time.perf_counter() - t0) * 1000)
+        await _finish_run_record(run_id, status="cancelled", duration_ms=duration_ms)
+        raise
+    except Exception as exc:
+        duration_ms = int((time.perf_counter() - t0) * 1000)
+        await asyncio.to_thread(
+            trace_storage.save_json,
+            trace_key,
+            _mask_sensitive({"run_id": run_id_str, "events": trace_events}),
+        )
+        await _finish_run_record(
+            run_id,
+            status="failed",
+            error_message=str(exc),
+            trace_object_key=trace_key,
+            total_tokens_in=stats["tokens_in"],
+            total_tokens_out=stats["tokens_out"],
+            duration_ms=duration_ms,
+        )
+        await sse.emit(
+            "run_failed",
+            {
+                "run_id": run_id_str,
+                "error": str(exc),
+                "failed_node_id": stats["failed_node_id"],
+            },
+        )
+    finally:
+        await sse.close()

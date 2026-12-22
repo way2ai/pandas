@@ -24,7 +24,7 @@ class ConditionRule(BaseModel):
 
 # Condition 节点的单个分支（对应 React Flow 节点上的一个输出桩 sourceHandle）
 class ConditionBranch(BaseModel):
-    # handle_id 必须和画布连线的 sourceHandle 对应，如 "pass"、"reject"
+    # handle_id 必须和画布连线的 sourceHandle 对应，如 "handle_1"、"handle_2"
     handle_id: str = Field(..., min_length=1, max_length=50)
     # 分支内多条规则的逻辑组合方式：全部满足(and) 或 任一满足(or)
     logical_operator: Literal["and", "or"] = "and"
@@ -35,8 +35,11 @@ class ConditionBranch(BaseModel):
 class ConditionNodeConfig(BaseModel):
     # 至少配置 1 个条件分支
     branches: list[ConditionBranch] = Field(..., min_length=1)
-    # 当所有分支都不满足时的兜底出口 handle 名称，默认 "else"
-    default_handle: str = Field(default="else", min_length=1, max_length=50)
+    # 当所有分支都不满足时的兜底出口 handle 名称，固定 "default"
+    default_handle: Literal["default"] = Field(
+        default="default",
+        frozen=True,
+    )
 
 
 class ConditionNode(BaseNode):

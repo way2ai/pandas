@@ -7,21 +7,20 @@ import socket
 from typing import Any, Literal
 
 # urlparse / urljoin：标准库 URL 解析与拼接工具
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx
-from app.modules.workflow.engine.state import WorkflowState
 from app.modules.workflow.engine.template import render_template, render_value
 from pydantic import BaseModel, Field
 
-from .base_node import BaseNode, NodeContext
+from .base_node import BaseNode
 
 
 class HttpNodeConfig(BaseModel):
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
     url: str = Field(..., min_length=1)
     headers: dict[str, str] = Field(default_factory=dict)
-    params: dict[str, str] = Field(default_factory=dict)
+    query_params: dict[str, str] = Field(default_factory=dict)
     body_type: Literal[
         "none", "form-data", "x-www-form-urlencoded", "json", "raw", "binary"
     ] = "none"
@@ -79,12 +78,12 @@ class HttpNode(BaseNode):
         outputs = state["node_outputs"]
         url = str(render_template(self.cfg.url, outputs) or "")
         headers = render_value(self.cfg.headers, outputs)
-        params = render_value(self.cfg.params, outputs)
+        query_params = render_value(self.cfg.query_params, outputs)
         body = render_value(self.cfg.body, outputs)
 
         req_kwargs: dict[str, Any] = {}
         req_kwargs["headers"] = headers
-        req_kwargs["params"] = params
+        req_kwargs["params"] = query_params
         if self.cfg.body_type == "json":
             req_kwargs["json"] = json.loads(body)
         elif (

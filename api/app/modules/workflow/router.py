@@ -1,7 +1,9 @@
+import asyncio
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -9,8 +11,11 @@ from app.core.response import ok
 from app.extensions.database import get_db
 from app.models.account import User
 from app.modules.workflow import service
+from app.modules.workflow.engine.runner import create_run_record, execute_workflow_run
+from app.modules.workflow.engine.sse import SSEStream
 from app.modules.workflow.schemas import (
     WorkflowCreateRequest,
+    WorkflowRunRequest,
     WorkflowUpdateRequest,
     WorkflowValidateRequest,
 )
@@ -141,7 +146,55 @@ async def validate_workflow(
     current_user: Annotated[User, Depends(get_current_user)],
     body: WorkflowValidateRequest | None = None,
 ):
+    """
+    校验工作流
+
+    参数:
+        workflow_id:
+        db:
+        current_user:
+        body:
+
+    返回:
+        统一成功响应字典，data 为校验结果
+    """
     result = await service.validate_workflow(
         db, team_id=current_user.id, workflow_id=workflow_id, body=body
     )
     return ok(result.model_dump(mode="json"))
+
+
+@router.get("/{workflow_id}/runs")
+async def workflow_runs(
+    workflow_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    # Query(...) 用于约束 URL 查询参数：limit 默认 10，服务端硬限制 1~20
+    cursor: str | None = None,
+    limit: int = Query(default=10, ge=1, le=20),
+    status: str | None = None,
+    session_id: str | None = None,
+):
+    result = await service.list_workflow_runs(
+        db,
+        team_id=current_user.id,
+        workflow_id=workflow_id,
+        cursor=cursor,
+        limit=limit,
+        status=status,
+        session_id=session_id,
+    )
+    return ok(result.model_dump(mode="json"))
+
+
+@router.get("/{workflow_id}/runs/{run_id}/trace")
+async def get_workflow_run_trace(
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    result = await service.get_workflow_run_trace(
+        db, team_id=current_user.id, workflow_id=workflow_id, run_id=run_id
+    )
+    return ok(result)

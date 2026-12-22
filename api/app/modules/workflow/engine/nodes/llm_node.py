@@ -7,13 +7,18 @@ from .base_node import BaseNode, NodeContext
 
 
 class ModelParams(BaseModel):
+    """LLM 模型参数配置"""
+
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     top_p: float | None = Field(default=None, ge=0.0, le=1.0)
-    # ...
+    top_k: int | None = Field(default=None, ge=1)
 
 
 class LlmNodeConfig(BaseModel):
-    model_id: str = Field(..., min_length=1)
+    """LLM 节点配置 Schema"""
+
+    model_name: str = Field(..., min_length=1)
+    model_provider: str = Field(..., min_length=1)
     model_params: ModelParams = Field(default_factory=ModelParams)
     system_prompt: str = Field(default="", max_length=2000)
     user_prompt: str = Field(..., min_length=1, max_length=2000)
@@ -23,6 +28,8 @@ class LlmNodeConfig(BaseModel):
 
 
 class LlmNode(BaseNode):
+    """LLM 节点：调用 LLM 模型生成文本输出"""
+
     def __init__(self, node_id, config):
         super().__init__(node_id, config)
         self.cfg = LlmNodeConfig.model_validate(config)
@@ -37,7 +44,8 @@ class LlmNode(BaseNode):
         res = await stream_chat(
             user_prompt=user_prompt,
             system_prompt=system_prompt,
-            model_id=self.cfg.model_id,
+            model_name=self.cfg.model_name,
+            model_provider=self.cfg.model_provider,
             temperature=self.cfg.model_params.temperature,
             top_p=self.cfg.model_params.top_p,
             timeout_sec=self.cfg.timeout_sec,

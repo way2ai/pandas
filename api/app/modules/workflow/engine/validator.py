@@ -3,7 +3,7 @@ import re
 
 # defaultdict：访问不存在的 key 时自动生成默认值（如空列表），写邻接表非常顺手
 # deque：双端队列，popleft() 是 O(1)，写 BFS（广度优先搜索）的标准数据结构
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 # Literal 是 Python 类型提示：限定字段的值只能是列出的这几个字面量之一
 from typing import Any, Literal
@@ -28,39 +28,40 @@ class NodePosition(BaseModel):
 
 # 节点内部 data 字段：存放展示名称和各节点专属 config
 class NodeData(BaseModel):
-    label: str = Field(default="", max_length=100)
-    # 这里故意保持 dict[str, Any]，留给 validator.py 按 node.type 查表精准校验
+    # dict[str, Any]，留给 validator.py 按 node.type 查表精准校验
     config: dict[str, Any] = Field(default_factory=dict)
 
 
-# 画布上的单个节点
+# 单个节点
 class GraphNode(BaseModel):
+    # 例如：llm_1
     id: str = Field(..., min_length=1, max_length=64)
-    # Phase 1 仅开放这 5 种核心节点类型
+    # 例如：提取用户意图llm
+    label: str = Field(default="", max_length=100)
+    # 节点类型
     type: Literal["start", "llm", "condition", "http", "end"]
+    # 坐标
     position: NodePosition
+    # 不同类型节点私有数据
     data: NodeData
 
 
-# 画布上连接两个节点的有向边
+# 连接两个节点的有向边
 class GraphEdge(BaseModel):
     # populate_by_name=True：既允许传 JSON 的 alias("sourceHandle")，也允许 Python 传字段名("source_handle")
     model_config = ConfigDict(populate_by_name=True)
 
     id: str = Field(..., min_length=1, max_length=64)
+    label: str | None = Field(default=None, max_length=100)
     # 起点节点 ID
     source: str = Field(..., min_length=1)
     # 终点节点 ID
     target: str = Field(..., min_length=1)
-    # condition 节点多出口时，用来区分是从哪个分支连出去的；普通节点可为 None
+    # condition 节点多出口时，用来区分是从哪个分支连出去的；
     source_handle: str | None = Field(default=None, alias="sourceHandle")
-    target_handle: str | None = Field(default=None, alias="targetHandle")
-    label: str | None = Field(default=None, max_length=100)
-    # 标记是否为回环边（如反思重试回到上游节点）
-    is_loop: bool = Field(default=False, alias="isLoop")
 
 
-# 完整的画布 DSL 顶层模型
+# 画布 DSL 顶层模型
 class GraphDSL(BaseModel):
     version: str = "1.0"
     # 按 workflow.md 约定：单画布硬限制最多 100 个节点，防大 JSONB 拖垮数据库
@@ -68,10 +69,12 @@ class GraphDSL(BaseModel):
     edges: list[GraphEdge] = Field(default_factory=list)
 
 
-# 静态校验单条错误（前端可按 node_id 直接在画布上标红定位）
+# 静态校验单条错误（前端可按 node_id/edge_id 直接在画布上标红定位）
 class ValidationErrorItem(BaseModel):
     # 全局图级错误（如缺少 start 节点）时 node_id 为 None；节点级错误则填具体节点 ID
     node_id: str | None = None
+    # 连线 ID（edge.id）或 None，表示错误是针对某条连线的
+    edge_id: str | None = None
     # 出错的具体字段路径，如 "config.timeout_sec"
     field: str | None = None
     # 面向用户可读的中文错误提示
@@ -84,7 +87,7 @@ class WorkflowValidateResult(BaseModel):
     errors: list[ValidationErrorItem] = Field(default_factory=list)
 
 
-# 节点类型 -> 配置 Schema 的注册表（字典值为“类本身”，不是实例！）
+# 节点类型 -> 配置 Schema 的注册表
 # type[BaseModel] 是 Python 3.9+ 类型注解，表示“BaseModel 或其任意子类”
 NODE_CONFIG_SCHEMAS: dict[str, type[BaseModel]] = {
     "start": StartNodeConfig,
@@ -114,20 +117,20 @@ def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
         校验结果
     """
     errors: list[ValidationErrorItem] = []
-    # 1. DSL 解析
+
+    # DSL 解析
     try:
         dsl = GraphDSL.model_validate(raw_graph)
     except ValidationError as exc:
         for err in exc.errors():
+            # node.0.id
             field_path = ".".join(map(str, err["loc"]))
             errors.append(
-                ValidationErrorItem(
-                    field=field_path, message=f"图结构不合法：{err['msg']}"
-                )
+                ValidationErrorItem(field=field_path, message=f"不合法：{err['msg']}")
             )
         return WorkflowValidateResult(valid=False, errors=errors)
 
-    # 2. node.id 不能重复
+    # node.id 不能重复
     node_map: dict[str, GraphNode] = {}
     for node in dsl.nodes:
         if node.id in node_map:
@@ -136,9 +139,18 @@ def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
             )
         node_map[node.id] = node
 
-    # 3. 逐节点 Config 校验
+    # edge.id 不能重复
+    edge_counter = Counter(edge.id for edge in dsl.edges)
+    for edge_id, count in edge_counter.items():
+        if count > 1:
+            errors.append(
+                ValidationErrorItem(edge_id=edge_id, message=f"边 ID 重复：{edge_id}")
+            )
+
+    # 逐节点 Config 校验
     parsed_config: dict[str, BaseModel] = {}
     for node in dsl.nodes:
+        # 根据 node.type 获取对应的类（对应上了 node 下的 `data.config` 字段）
         schema_cls = NODE_CONFIG_SCHEMAS[node.type]
         try:
             parsed_config[node.id] = schema_cls.model_validate(node.data.config)
@@ -151,18 +163,25 @@ def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
                     )
                 )
 
-    # 4. 其他校验
+    # 其他校验
+    ## 校验 start 节点数量
     start_node = _check_start_counts(dsl.nodes, errors)
-    adjacency = _check_edges_and_reachability(dsl.edges, node_map, start_node, errors)
+    ## 校验边端点 + （source-target-source_handle）唯一性 + BFS 校验起点可达性
+    adjacency, reverse_adjacency = _check_edges_and_reachability(
+        dsl.edges, node_map, start_node, errors
+    )
+    ## 校验 condition 节点的所有分支
     _check_condition_edges(dsl.nodes, dsl.edges, parsed_config, errors)
-    _check_template_refs(dsl.nodes, node_map, errors)
-    _check_unconditional_cycle(node_map, adjacency, errors)
+    ## 校验节点配置中的模板变量引用
+    _check_template_refs(dsl.nodes, reverse_adjacency, errors)
+    ## 校验是否存在死循环（有向图判环，三色 DFS）
+    _check_cycle(node_map, adjacency, errors)
 
     # 没有任何错误即 valid=True
     return WorkflowValidateResult(valid=len(errors) == 0, errors=errors)
 
 
-def _check_unconditional_cycle(
+def _check_cycle(
     node_map: dict[str, GraphNode],
     adjacency: dict[str, list[str]],
     errors: list[ValidationErrorItem],
@@ -223,7 +242,8 @@ def _check_condition_edges(
     errors: list[ValidationErrorItem],
 ) -> None:
     """
-    校验每个 condition 节点配置的所有分支 handle_id 和 default_handle，
+    1. 每个 condition 节点内 handle_id 不能重复（包括分支 handle_id 和 default_handle）
+    2. 校验每个 condition 节点配置的所有分支 handle_id 和 default_handle，
     在画布中都必须有对应的出边（sourceHandle）。
 
     参数:
@@ -234,7 +254,7 @@ def _check_condition_edges(
     返回:
         None（发现问题直接写入 errors）
     """
-    # 获取全部已连接的条件节点的分支
+    # 获取全部已连接的条件节点的分支:[条件节点, set(已连接的分支 handle_id)]
     outgoing_handles: dict[str, set[str]] = defaultdict(set)
     for edge in edges:
         if edge.source_handle:
@@ -249,7 +269,21 @@ def _check_condition_edges(
             continue
 
         # 获取此条件节点全部分支
-        expected_handles = {b.handle_id for b in cfg.branches} | {cfg.default_handle}
+        node_handles = Counter(
+            [b.handle_id for b in cfg.branches] + [cfg.default_handle]
+        )
+        for handle, count in node_handles.items():
+            if count > 1:
+                errors.append(
+                    ValidationErrorItem(
+                        node_id=node.id,
+                        field="config.branches",
+                        message=f"条件分支 handle_id 重复：{handle}",
+                    )
+                )
+
+        expected_handles = set(node_handles.keys())
+
         # 获取此条件节点已连接的分支
         actual_handles = outgoing_handles[node.id]
         # 获取此条件节点未连接的分支
@@ -293,9 +327,9 @@ def _check_edges_and_reachability(
     node_map: dict[str, GraphNode],
     start_node: GraphNode | None,
     errors: list[ValidationErrorItem],
-) -> dict[str, list[str]]:
+) -> dict[str, set[str]]:
     """
-    边端点校验 + BFS 孤立节点检测：
+    边端点校验 + （source-target-source_handle）唯一性 + BFS 孤立节点检测：
     校验每条连线的起点和终点是否存在，构建邻接表，并从 start 节点出发做 BFS 检查是否存在不可达节点。
 
     参数:
@@ -305,32 +339,52 @@ def _check_edges_and_reachability(
         errors: 错误收集列表（发现问题时直接追加）
 
     返回:
-        有向图邻接表字典（key 为起点节点 ID，value 为下游节点 ID 列表）
+        有向图邻接集合字典（key 为起点节点 ID，value 为下游节点 ID 集合）
+        反向邻接集合字典（key 为终点节点 ID，value 为上游节点 ID 集合）
     """
-    # 邻接表：key 是起点 node_id，value 是它直接连向的所有终点 node_id 列表
-    adjacency: dict[str, list[str]] = defaultdict(list)
+    # 邻接表：key 是起点 node_id，value 是它直接连向的所有目标点 node_id 列表
+    adjacency: dict[str, set[str]] = defaultdict(set)
+    reverse_adjacency: dict[str, set[str]] = defaultdict(set)
 
+    edges: dict[tuple[str, str, str], GraphEdge] = {}
     for edge in edges:
+        # souce-target-source_handle 唯一性校验
+        if (edge.source, edge.target, edge.source_handle) in edges:
+            errors.append(
+                ValidationErrorItem(
+                    edge_id=edge.id,
+                    message=f"连线重复：{edge.source} -> {edge.target} (sourceHandle={edge.source_handle})",
+                )
+            )
+            continue
+        edges[(edge.source, edge.target, edge.source_handle)] = edge
+
         # 校验边的起点和终点是否真实存在
         if edge.source not in node_map:
             errors.append(
                 ValidationErrorItem(
-                    message=f"连线 {edge.id} 的起点不存在: {edge.source}"
+                    edge_id=edge.id,
+                    message=f"连线 {edge.id} 的起点不存在: {edge.source}",
                 )
             )
             continue
         if edge.target not in node_map:
             errors.append(
                 ValidationErrorItem(
-                    message=f"连线 {edge.id} 的终点不存在: {edge.target}"
+                    edge_id=edge.id,
+                    message=f"连线 {edge.id} 的终点不存在: {edge.target}",
                 )
             )
             continue
-        adjacency[edge.source].append(edge.target)
+
+        # 建立邻接表
+        adjacency[edge.source].add(edge.target)
+        # Reverse反向
+        reverse_adjacency[edge.target].add(edge.source)
 
     # 如果没有唯一 start 节点，就无法做“从 start 出发的可达性”遍历
     if start_node is None:
-        return adjacency
+        return adjacency, reverse_adjacency
 
     # BFS（广度优先搜索）：从 start_node 出发，找出所有能走到的节点
     visited: set[str] = {start_node.id}
@@ -352,8 +406,9 @@ def _check_edges_and_reachability(
                 )
             )
 
-    # 把建好的邻接表返回给后面的判环规则复用，避免重复遍历 edges
-    return adjacency
+    # 把建好的邻接集合返回给后面的判环规则复用，避免重复遍历 edges
+    # 反向邻接集合表给变量校验用，BFS 判断变量是否可达
+    return adjacency, reverse_adjacency
 
 
 # 递归辅助函数：因为 config 里可能嵌套 dict（如 headers）或 list（如 branches -> conditions）
@@ -381,22 +436,45 @@ def _iter_strings(obj: Any):
 
 def _check_template_refs(
     nodes: list[GraphNode],
-    node_map: dict[str, GraphNode],
+    reverse_adjacency: dict[str, set[str]],
     errors: list[ValidationErrorItem],
 ) -> None:
     """
     校验所有节点配置中的模板变量引用（如 {{start_1.query}}）：
-    禁止引用节点自身，且被引用的目标节点 ID 必须存在于画布中。
+    禁止引用节点自身，且被引用的目标节点 ID 必须存在于节点的上游节点中。
 
     参数:
         nodes: 画布中的所有节点列表
-        node_map: 节点 ID -> GraphNode 的映射字典
+        reverse_adjacency: 反向邻接集合字典
         errors: 错误收集列表（发现非法引用时直接追加）
 
     返回:
         None
     """
+
+    def _get_upstream_node_ids(node_id: str) -> set[str]:
+        """
+        沿着边反向 BFS，获取 node_id 的所有上游祖先节点（不含自身，且防环死循环）。
+
+        参数:
+            node_id: 当前节点 ID
+
+        返回:
+            上游节点 ID 集合（不含自身）
+        """
+        upstream: set[str] = set()
+        queue = deque(reverse_adjacency.get(node_id, set()))
+        while queue:
+            curr = queue.popleft()
+            if curr == node_id or curr in upstream:
+                continue
+            upstream.add(curr)
+            queue.extend(reverse_adjacency.get(curr, set()))
+        return upstream
+
     for node in nodes:
+        node_upstream_ids = _get_upstream_node_ids(node.id)
+
         for text in _iter_strings(node.data.config):
             # findall 返回所有匹配到的元组列表，例如 [("start_1", "query"), ("llm_1", "text")]
             for ref_node_id, _field in TEMPLATE_REF_PATTERN.findall(text):
@@ -407,10 +485,12 @@ def _check_template_refs(
                             message=f"不能引用节点自身变量: {{{{{ref_node_id}.{_field}}}}}",
                         )
                     )
-                elif ref_node_id not in node_map:
+                # ref_node_id 仅存在本节点的上游节点中
+                elif ref_node_id not in node_upstream_ids:
                     errors.append(
                         ValidationErrorItem(
                             node_id=node.id,
-                            message=f"引用了不存在的节点: {ref_node_id}",
+                            message=f"引用了不存在或不可达的节点: {ref_node_id}",
                         )
                     )
+                # TODO: ref_field 是否在该节点输出的字段中

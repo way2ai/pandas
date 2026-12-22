@@ -53,7 +53,8 @@ async def stream_chat(
     *,  # 星号后的所有参数都必须是“关键字参数”（调用时必须写参数名），防止传参顺序搞混！
     user_prompt: str,
     system_prompt: str = "",
-    model_id: str = "default",
+    model_name="kimi-k3",
+    model_provider="",
     temperature: float = 0.7,
     top_p: float | None = None,
     timeout_sec: int = 60,
@@ -66,7 +67,8 @@ async def stream_chat(
     参数:
         user_prompt: 用户提示词（必填）
         system_prompt: 系统提示词（可选，非空时才会放进 messages）
-        model_id: 模型名；传 "default" 时自动使用 settings.LLM_DEFAULT_MODEL
+        model_name: 模型名；传 "default" 时自动使用 settings.LLM_DEFAULT_MODEL
+        model_provider: 模型提供商
         temperature: 采样温度
         top_p: 核采样参数（为 None 时不传给接口）
         timeout_sec: 单次请求超时时间（秒）
@@ -77,7 +79,7 @@ async def stream_chat(
         LlmResponse（包含完整 reasoning_content、text 和 usage 统计）
     """
     # 1. 解析真实模型名
-    actual_model = settings.LLM_DEFAULT_MODEL if model_id == "default" else model_id
+    actual_model = settings.LLM_DEFAULT_MODEL if model_name == "default" else model_name
 
     # 2. 组装 OpenAI messages 列表
     messages: list[dict[str, str]] = []

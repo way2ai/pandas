@@ -12,8 +12,8 @@ class StartVariable(BaseModel):
     name: str = Field(..., min_length=1, max_length=50)
     # 用 Literal 充当轻量枚举，传入其他字符串时 Pydantic 自动报校验错误
     type: Literal["string", "number", "boolean", "object", "array"] = "string"
-    # 是否必填，默认 True
-    required: bool = True
+    # 是否必填，默认 False
+    required: bool = False
     # 可选默认值：Any 表示任意类型，默认 None
     default: Any = None
 

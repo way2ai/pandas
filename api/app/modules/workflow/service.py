@@ -2,18 +2,29 @@
 工作流模块核心业务逻辑层（不依赖 FastAPI HTTP 对象，纯业务规则）
 """
 
+import asyncio
+import datetime
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select  # func 用于构造 SQL 聚合函数，如 func.count()
+from sqlalchemy import (  # func 用于构造 SQL 聚合函数，如 func.count()
+    func,
+    select,
+    tuple_,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import (
     defer,  # defer 延迟加载指定列：生成 SELECT 时直接跳过该列，PG 不读 TOAST 表！
 )
 
 from app.core.response import BusinessError
-from app.models.workflow import Workflow
-from app.modules.workflow.engine.validator import WorkflowValidateResult, validate_graph
+from app.extensions.storage import trace_storage
+from app.models.workflow import Workflow, WorkflowRun
+from app.modules.workflow.engine.validator import (
+    GraphDSL,
+    WorkflowValidateResult,
+    validate_graph,
+)
 from app.modules.workflow.schemas import (
     WorkflowCreateRequest,
     WorkflowDetail,
@@ -22,6 +33,8 @@ from app.modules.workflow.schemas import (
     WorkflowUpdateRequest,
     WorkflowValidateRequest,
 )
+
+from .schemas import WorkflowRunListItem, WorkflowRunListResult, WorkflowRunRequest
 
 # 业务常量提取到模块顶部，避免代码里到处写魔法数字 5
 MAX_WORKFLOWS_PER_TEAM = 5
@@ -39,15 +52,17 @@ def _default_draft_graph() -> dict[str, Any]:
         "nodes": [
             {
                 "id": "start_1",
+                "label": "开始",
                 "type": "start",
                 "position": {"x": 100, "y": 200},
-                "data": {"label": "开始", "config": {"variables": []}},
+                "data": {"config": {"variables": []}},
             },
             {
                 "id": "end_1",
+                "label": "结束",
                 "type": "end",
                 "position": {"x": 500, "y": 200},
-                "data": {"label": "结束", "config": {"out_text": ""}},
+                "data": {"config": {"out_text": ""}},
             },
         ],
         "edges": [],
@@ -255,3 +270,97 @@ async def validate_workflow(
     )
 
     return validate_graph(target_graph)
+
+
+async def prepare_workflow_run(
+    db: AsyncSession,
+    team_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    body: WorkflowRunRequest,
+) -> GraphDSL:
+    """
+    运行前置校验：防越权查出工作流 -> 静态校验 DSL -> 返回可编译的 GraphDSL。
+    校验不通过直接抛 BusinessError(400)，不会创建无效的运行记录。
+    """
+    wf = await _get_workflow_or_404(db, team_id, workflow_id)
+    target_graph = body.draft_graph if body.draft_graph is not None else wf.draft_graph
+
+    validation = validate_graph(target_graph)
+    if not validation.valid:
+        first_msg = (
+            validation.errors[0].message if validation.errors else "工作流配置不合法"
+        )
+        raise BusinessError(f"工作流校验失败: {first_msg}", code=400)
+
+    return GraphDSL.model_validate(target_graph)
+
+
+async def list_workflow_runs(
+    db: AsyncSession,
+    team_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    *,
+    cursor: str | None = None,
+    limit: int = 10,
+    status: str | None = None,
+    session_id: str | None = None,
+) -> WorkflowRunListResult:
+    """
+    游标分页查询工作流运行历史（强制上限 max_limit=20，且 defer 跳过大 JSONB 字段）。
+    """
+    # 先校验工作流归属，防止越权查别人工作流的历史
+    await _get_workflow_or_404(db, team_id, workflow_id)
+
+    # 硬限制每页最多 20 条
+    page_size = max(1, min(limit, 20))
+
+    stmt = (
+        select(WorkflowRun)
+        # 延迟加载大字段，SQL 不查 inputs / outputs / interrupt_payload！
+        .options(
+            defer(WorkflowRun.inputs),
+            defer(WorkflowRun.outputs),
+            defer(WorkflowRun.interrupt_payload),
+        )
+        .where(
+            WorkflowRun.team_id == team_id,
+            WorkflowRun.workflow_id == workflow_id,
+        )
+    )
+
+    if status:
+        stmt = stmt.where(WorkflowRun.status == status)
+    if session_id:
+        stmt = stmt.where(WorkflowRun.session_id == session_id)
+
+    # 解析游标 "2026-12-19T10:00:00+00:00|uuid" 并用 SQL 元组比较精确翻页
+    if cursor:
+        try:
+            ts_str, id_str = cursor.split("|", 1)
+            cursor_ts = datetime.datetime.fromisoformat(ts_str)
+            cursor_id = uuid.UUID(id_str)
+        except ValueError as exc:
+            raise BusinessError("无效的分页游标 cursor", code=400) from exc
+        stmt = stmt.where(
+            tuple_(WorkflowRun.created_at, WorkflowRun.id) < (cursor_ts, cursor_id)
+        )
+
+    # 多查 1 条（page_size + 1），用来 O(1) 判断是否还有下一页
+    stmt = stmt.order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc()).limit(
+        page_size + 1
+    )
+
+    rows = list((await db.execute(stmt)).scalars().all())
+    has_more = len(rows) > page_size
+    page_rows = rows[:page_size]
+
+    next_cursor = None
+    if has_more and page_rows:
+        last = page_rows[-1]
+        next_cursor = f"{last.created_at.isoformat()}|{last.id}"
+
+    return WorkflowRunListResult(
+        items=[WorkflowRunListItem.model_validate(r) for r in page_rows],
+        next_cursor=next_cursor,
+        has_more=has_more,
+    )

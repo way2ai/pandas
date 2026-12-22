@@ -4,7 +4,8 @@
 
 import datetime
 import uuid
-from typing import Any
+from decimal import Decimal
+from typing import Any, Literal
 
 from pydantic import (  # Field 用于声明字段长度/范围约束和默认值
     BaseModel,
@@ -58,3 +59,42 @@ class WorkflowListResult(BaseModel):
 
 class WorkflowValidateRequest(BaseModel):
     draft_graph: dict[str, Any] | None = None
+
+
+class WorkflowRunRequest(BaseModel):
+    # Phase 1 默认 debug 调试草稿（Phase 2 再开放 published）
+    mode: Literal["debug", "published"] = "debug"
+    # 传给 start 节点的初始入参
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    # 可选会话分组 ID（用于多轮会话历史归组）
+    session_id: str | None = Field(default=None, max_length=100)
+    # 可选：前端调试时可直接传当前未保存的画布草稿
+    draft_graph: dict[str, Any] | None = None
+
+
+class WorkflowRunListItem(BaseModel):
+    # from_attributes=True 允许直接从 SQLAlchemy ORM 对象 WorkflowRun 转换
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workflow_id: uuid.UUID
+    trigger_type: str
+    session_id: str | None
+    status: str
+    total_steps: int
+    total_tokens_in: int
+    total_tokens_out: int
+    total_cost_usd: Decimal
+    duration_ms: int | None
+    error_message: str | None
+    started_at: datetime.datetime
+    finished_at: datetime.datetime | None
+    created_at: datetime.datetime
+    # 注意：故意不包含 inputs / outputs 大 JSONB，防止列表接口 OOM！
+
+
+class WorkflowRunListResult(BaseModel):
+    items: list[WorkflowRunListItem]
+    # 下一页游标（格式："ISO时间|UUID"），没有下一页时为 None
+    next_cursor: str | None = None
+    has_more: bool = False

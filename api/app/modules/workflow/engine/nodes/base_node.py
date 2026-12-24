@@ -13,7 +13,10 @@ LlmChunkCallback = Callable[[str, str, str], Awaitable[None]]
 
 @dataclass
 class NodeContext:
-    """节点运行时的上下文容器（存放跨节点共享的非状态能力，如 run_id 和 SSE 回调）"""
+    """
+    节点运行时的上下文容器
+    （存放跨节点共享的非状态能力，如 run_id 和 SSE 回调）
+    """
 
     run_id: str
     on_llm_chunk: LlmChunkCallback | None = None

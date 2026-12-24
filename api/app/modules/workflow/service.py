@@ -18,6 +18,7 @@ from sqlalchemy.orm import (
 )
 
 from app.core.response import BusinessError
+from app.extensions.database import AsyncSessionLocal
 from app.extensions.storage import trace_storage
 from app.models.workflow import Workflow, WorkflowRun
 from app.modules.workflow.engine.validator import (
@@ -273,7 +274,6 @@ async def validate_workflow(
 
 
 async def prepare_workflow_run(
-    db: AsyncSession,
     team_id: uuid.UUID,
     workflow_id: uuid.UUID,
     body: WorkflowRunRequest,
@@ -282,17 +282,22 @@ async def prepare_workflow_run(
     运行前置校验：防越权查出工作流 -> 静态校验 DSL -> 返回可编译的 GraphDSL。
     校验不通过直接抛 BusinessError(400)，不会创建无效的运行记录。
     """
-    wf = await _get_workflow_or_404(db, team_id, workflow_id)
-    target_graph = body.draft_graph if body.draft_graph is not None else wf.draft_graph
-
-    validation = validate_graph(target_graph)
-    if not validation.valid:
-        first_msg = (
-            validation.errors[0].message if validation.errors else "工作流配置不合法"
+    async with AsyncSessionLocal() as db:
+        wf = await _get_workflow_or_404(db, team_id, workflow_id)
+        target_graph = (
+            body.draft_graph if body.draft_graph is not None else wf.draft_graph
         )
-        raise BusinessError(f"工作流校验失败: {first_msg}", code=400)
 
-    return GraphDSL.model_validate(target_graph)
+        validation = validate_graph(target_graph)
+        if not validation.valid:
+            first_msg = (
+                validation.errors[0].message
+                if validation.errors
+                else "工作流配置不合法"
+            )
+            raise BusinessError(f"工作流校验失败: {first_msg}", code=400)
+
+        return GraphDSL.model_validate(target_graph)
 
 
 async def list_workflow_runs(
@@ -364,3 +369,39 @@ async def list_workflow_runs(
         next_cursor=next_cursor,
         has_more=has_more,
     )
+
+
+async def get_workflow_run_trace(
+    db: AsyncSession,
+    team_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+) -> dict[str, Any]:
+    """
+    按 run_id 按需拉取该次运行的节点明细轨迹 JSON（同时校验 team_id + workflow_id + run_id 防 IDOR 越权）。
+
+    参数:
+        db: 异步数据库会话
+        team_id: 当前团队 ID
+        workflow_id: 工作流 ID
+        run_id: 运行记录 ID
+
+    返回:
+        追踪信息字典，包含节点执行状态、日志等；若尚未落盘 Trace，返回空轨迹而不是报错
+    """
+    stmt = select(WorkflowRun).where(
+        WorkflowRun.id == run_id,
+        WorkflowRun.workflow_id == workflow_id,
+        WorkflowRun.team_id == team_id,
+    )
+    run = (await db.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        raise BusinessError("运行记录不存在", code=404)
+
+    # 若尚未落盘 Trace，返回空轨迹而不是报错
+    if not run.trace_object_key:
+        return {"run_id": str(run.id), "events": []}
+
+    # 用线程池读取本地磁盘 JSON，避免阻塞事件循环
+    trace = await asyncio.to_thread(trace_storage.load_json, run.trace_object_key)
+    return trace or {"run_id": str(run.id), "events": []}

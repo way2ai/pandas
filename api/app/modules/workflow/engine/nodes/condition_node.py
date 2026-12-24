@@ -1,13 +1,11 @@
 from typing import Any, Literal
 
+from pydantic import BaseModel, Field
+
 from app.modules.workflow.engine.nodes.base_node import BaseNode
 
 # 顶部补充导入：
-from app.modules.workflow.engine.state import WorkflowState
 from app.modules.workflow.engine.template import render_template, render_value
-from pydantic import BaseModel, Field
-
-from .base_node import BaseNode, NodeContext
 
 
 # 2. Condition 节点的单条判断规则（例如：{{start_1.score}} >= 60）
@@ -98,7 +96,7 @@ def _eval_rule(rule: ConditionRule, node_outputs: dict[str, Any]) -> bool:
     # 4. 数值大小比较（gt/gte/lt/lte）：统一转 float，转不动直接返回 False 不崩流程
     try:
         l_num, r_num = float(left), float(right)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
 
     if op == "gt":

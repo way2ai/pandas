@@ -25,6 +25,8 @@ import time
 import uuid
 from typing import Any
 
+from sqlalchemy import update
+
 from app.extensions.database import AsyncSessionLocal
 from app.extensions.storage import trace_storage
 from app.models.workflow import WorkflowRun
@@ -32,7 +34,6 @@ from app.modules.workflow.engine.compiler import compile_graph
 from app.modules.workflow.engine.nodes import NodeContext
 from app.modules.workflow.engine.sse import SSEStream
 from app.modules.workflow.engine.validator import GraphDSL
-from sqlalchemy import update
 
 # 敏感 HTTP 头名称集合（全小写匹配，对照 workflow.md 安全要求：落盘前自动打码）
 SENSITIVE_KEYS = {"authorization", "cookie", "set-cookie", "x-api-key", "api-key"}
@@ -130,13 +131,18 @@ async def execute_workflow_run(
     sse: SSEStream,
 ) -> None:
     # 局部变量
+    ## 运行id
     run_id_str = str(run_id)
+    ## 运行轨迹key（落盘 JSON 文件名）
     trace_key = f"{team_id}/{workflow_id}/{run_id_str}.json"
+    ## 计时器
     t0 = time.perf_counter()
+    ## 轨迹事件列表（落盘 JSON 内容）
     trace_events: list[dict[str, Any]] = []
+    ## 统计字典（落盘 JSON 内容）
     stats = {"tokens_in": 0, "tokens_out": 0, "failed_node_id": None}
 
-    # trace_events / stats / sse ---
+    # 事件监听 trace_events / stats / sse
     async def on_event(event: str, data: dict[str, Any]) -> None:
         # 1. 记录节点运行轨迹（后续落盘供“查看节点明细”使用）
         trace_events.append({"event": event, "ts": int(time.time()), "data": data})
@@ -154,6 +160,7 @@ async def execute_workflow_run(
         # 4. 实时推进 SSE 队列给前端画布点亮
         await sse.emit(event, data)
 
+    # 事件监听 LLM chunk
     async def on_llm_chunk(node_id: str, chunk_type: str, delta: str) -> None:
         await sse.emit(
             "llm_chunk",
@@ -165,7 +172,7 @@ async def execute_workflow_run(
             },
         )
 
-    # --- 第 3 层（缩进 4 格）：跑图 + 落盘 + 异常兜底 + finally 必关 SSE ---
+    # 跑图 + 落盘 + 异常兜底 + finally 必关 SSE ---
     try:
         await sse.emit(
             "run_started",
@@ -174,7 +181,8 @@ async def execute_workflow_run(
                 "started_at": datetime.datetime.now(datetime.UTC).isoformat(),
             },
         )
-        # 6 步：compile_graph -> ainvoke -> save_json -> _finish_run_record -> emit run_finished）放进来！
+        # 6 步：compile_graph  -> ainvoke -> save_json
+        # -> _finish_run_record -> emit run_finished）
 
         # 1. 构造运行上下文并动态编译 LangGraph
         ctx = NodeContext(run_id=run_id_str, on_llm_chunk=on_llm_chunk)
@@ -195,6 +203,8 @@ async def execute_workflow_run(
             trace_key,
             _mask_sensitive({"run_id": run_id_str, "events": trace_events}),
         )
+
+        print(f"工作流 {run_id_str} 执行完成，耗时 {duration_ms} events={trace_events}")
 
         # 5. 短事务回写 PG 终态
         await _finish_run_record(
@@ -224,8 +234,12 @@ async def execute_workflow_run(
     except asyncio.CancelledError:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         await _finish_run_record(run_id, status="cancelled", duration_ms=duration_ms)
+        # 必须 re-raise asyncio.CancelledError，
+        # 否则 Uvicorn 不会感知到前端断连，后台任务就不会被取消
+        # 这里只是做部分处理，真正的取消逻辑在 router.py 的 event_generator() 里
         raise
-    except Exception as exc:
+    # 顶层工作流执行兜底：任意节点异常都必须落库 failed 并推送 run_failed 事件
+    except Exception as exc:  # noqa: BLE001
         duration_ms = int((time.perf_counter() - t0) * 1000)
         await asyncio.to_thread(
             trace_storage.save_json,

@@ -1,7 +1,8 @@
 from typing import Any, Literal
 
-from app.modules.workflow.engine.state import WorkflowState
 from pydantic import BaseModel, Field
+
+from app.modules.workflow.engine.state import WorkflowState
 
 from .base_node import BaseNode, NodeContext
 

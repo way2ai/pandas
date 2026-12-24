@@ -198,3 +198,68 @@ async def get_workflow_run_trace(
         db, team_id=current_user.id, workflow_id=workflow_id, run_id=run_id
     )
     return ok(result)
+
+
+@router.post("/{workflow_id}/run")
+async def run_workflow(
+    workflow_id: uuid.UUID,
+    body: WorkflowRunRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """触发工作流执行，返回串行 SSE 事件流"""
+    # 1. 用路由短连接先校验权限和 DSL（失败直接返回 JSON 400/404，不开启 SSE）
+    dsl = await service.prepare_workflow_run(
+        team_id=current_user.id, workflow_id=workflow_id, body=body
+    )
+
+    # 2. 独立短事务写入 workflow_runs 初始记录
+    run_id = await create_run_record(
+        team_id=current_user.id,
+        workflow_id=workflow_id,
+        inputs=body.inputs,
+        trigger_type=body.mode,
+        end_user_id=str(current_user.id),
+        session_id=body.session_id,
+    )
+
+    # 3. 创建串行 SSE 队列，并拉起后台协程执行 LangGraph（不阻塞当前路由返回）
+    sse = SSEStream()
+    task = asyncio.create_task(
+        execute_workflow_run(
+            run_id=run_id,
+            team_id=current_user.id,
+            workflow_id=workflow_id,
+            dsl=dsl,
+            inputs=body.inputs,
+            sse=sse,
+        )
+    )
+
+    # 4. 包装 SSE 生成器：debug 模式下若前端断开连接，立刻取消后台任务释放资源
+    async def event_generator():
+        try:
+            async for chunk in sse.stream():
+                # 路径 A：刚好收到一条事件（或 15s 心跳），主动查到前端已断开
+                if body.mode == "debug" and await request.is_disconnected():
+                    task.cancel()
+                    break
+                yield chunk
+        except asyncio.CancelledError:
+            # 路径 B：正卡在 sse.stream() 里等下一条消息时，Uvicorn 发现客户端断连/服务关机，
+            # 直接从外部把 event_generator 协程取消了（根本走不到上面的 if）
+            if body.mode == "debug":
+                task.cancel()
+            raise
+
+    """
+    event_generator: SSE 生成器函数，yield 每次从 SSEStream 队列取出的事件帧字符串。
+    media_type="text/event-stream"：告诉浏览器这是标准 SSE 流。
+    "Cache-Control": "no-cache"：禁止浏览器和代理缓存分片数据。
+    "X-Accel-Buffering": "no"：Nginx 生产必加防坑头，禁止 Nginx 把输出攒满缓冲区再转发，保证前端能看到逐字“打字机”效果。
+    """
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

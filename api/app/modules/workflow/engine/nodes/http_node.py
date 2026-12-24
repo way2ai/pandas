@@ -10,8 +10,9 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
-from app.modules.workflow.engine.template import render_template, render_value
 from pydantic import BaseModel, Field
+
+from app.modules.workflow.engine.template import render_template, render_value
 
 from .base_node import BaseNode
 
@@ -91,9 +92,8 @@ class HttpNode(BaseNode):
             or self.cfg.body_type == "form-data"
         ):
             req_kwargs["data"] = body
-        elif self.cfg.body_type == "raw" or self.cfg.body_type == "binary":
-            if body is not None:
-                req_kwargs["content"] = str(body).encode("utf-8")
+        elif self.cfg.body_type in ("raw", "binary") and body is not None:
+            req_kwargs["content"] = str(body).encode("utf-8")
 
         async with httpx.AsyncClient(
             timeout=self.cfg.timeout_sec, follow_redirects=False

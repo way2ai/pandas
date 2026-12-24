@@ -130,7 +130,7 @@ class WorkflowRun(IdMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     total_tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     # Numeric(12, 6) = 总计 12 位、小数点后 6 位；Decimal("0") 必须传字符串防浮点误差
     total_cost_usd: Mapped[Decimal] = mapped_column(
-        Numeric(12, 6), default=Decimal("0")
+        Numeric(12, 6), default=Decimal(0)
     )
     # 总耗时（毫秒）；运行未结束时为 None，区分“尚未完成”与“耗时 0ms”
     duration_ms: Mapped[int | None] = mapped_column(Integer, default=None)

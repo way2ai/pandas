@@ -41,7 +41,7 @@ def ok(data=None, message="ok"):
     return {"code": 0, "message": message, "data": data}
 
 
-async def business_error_handler(_: Request, exc: "BusinessError") -> JSONResponse:
+async def business_error_handler(_: Request, exc: BusinessError) -> JSONResponse:
     """
     业务错误处理函数
     async: FastAPI 推荐使用的异常处理签名

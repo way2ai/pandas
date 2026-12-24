@@ -1,7 +1,8 @@
+from pydantic import BaseModel, Field
+
 from app.core.model_runtime.llm_client import stream_chat
 from app.modules.workflow.engine.state import WorkflowState
 from app.modules.workflow.engine.template import render_template
-from pydantic import BaseModel, Field
 
 from .base_node import BaseNode, NodeContext
 
@@ -35,6 +36,15 @@ class LlmNode(BaseNode):
         self.cfg = LlmNodeConfig.model_validate(config)
 
     async def execute(self, state: WorkflowState, ctx: NodeContext):
+        """
+
+        参数:
+            state: 当前工作流状态对象，包含输入、输出、步数等信息
+            ctx: 节点运行上下文，包含 run_id 和 on_llm_chunk 回
+
+        返回:
+            dict: 包含 reasoning_content、text 和 usage 的字典
+        """
         system_prompt = render_template(self.cfg.system_prompt, state["node_outpus"])
         user_prompt = render_template(self.cfg.user_prompt, state["node_outputs"])
 

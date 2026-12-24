@@ -3,12 +3,12 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+# LangGraph 核心图构造器与起止哨兵常量 START / END
+from langgraph.graph import END, START, StateGraph
+
 from app.modules.workflow.engine.nodes import NODE_REGISTRY, BaseNode, NodeContext
 from app.modules.workflow.engine.state import WorkflowState
 from app.modules.workflow.engine.validator import GraphDSL, GraphEdge, GraphNode
-
-# LangGraph 核心图构造器与起止哨兵常量 START / END
-from langgraph.graph import END, START, StateGraph
 
 # 统一事件回调类型：(event_type, payload) -> None，Step 5 会直接把 SSE 推送函数传进来
 EventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]

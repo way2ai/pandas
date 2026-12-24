@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "zh4ngyj", email = "zh4ngyj@gmail.com" }
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "alembic>=1.20.1",
     "argon2-cffi>=25.1.0",
@@ -43,3 +43,7 @@ package = false
 dev = [
     "ruff>=0.17.6",
 ]
+
+[tool.ruff.lint.isort]
+# 明确告诉 Ruff：app 是本项目包（无论在根目录还是 api/ 目录运行，分组规则都完全一致）
+known-first-party = ["app"]

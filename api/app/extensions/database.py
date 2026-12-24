@@ -31,7 +31,7 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 # 异步生成器依赖：给 FastAPI 的 Depends(get_db) 使用
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
+async def get_db() -> AsyncGenerator[AsyncSession]:
     """
     FastAPI 依赖注入用的异步数据库会话生成器，每个请求自动获取并在结束后归还连接。
 

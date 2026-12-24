@@ -17,7 +17,7 @@ class LoginRequest(BaseModel):
 
 class LoginResult(BaseModel):
     token: str
-    user: "UserInfo"
+    user: UserInfo
 
 
 class PublicKeyResult(BaseModel):

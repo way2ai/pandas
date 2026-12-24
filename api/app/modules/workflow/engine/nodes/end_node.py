@@ -1,5 +1,6 @@
-from app.modules.workflow.engine.template import render_template
 from pydantic import BaseModel
+
+from app.modules.workflow.engine.template import render_template
 
 from .base_node import BaseNode
 

@@ -12,6 +12,8 @@ redis_client = redis.from_url(
 
 # 统一给 Redis Key 加业务前缀，防止不同模块的 Key 命名冲突（Redis 最佳实践）
 VERIFY_CODE_PREFIX = "auth:verify_code:"
+WORKSPACE_MEMBER_PREFIX = "ws:member:"
+WORKSPACE_MEMBER_TTL_SECONDS = 300  # 空间成员角色缓存 5 分钟，变更时主动删除保证秒级生效
 
 
 async def generate_and_store_code(email: str) -> str:
@@ -49,6 +51,63 @@ async def verify_code(email: str, code: str) -> bool:
         return False
     # compare_digest 常量时间比对，防止时序侧信道攻击
     return secrets.compare_digest(expected_code, code)
+
+
+async def get_workspace_member_role(workspace_id: str, user_id: str) -> str | None:
+    """
+    从 Redis 读取用户在指定工作空间的缓存角色。
+
+    参数:
+        workspace_id: 工作空间 UUID 字符串
+        user_id: 用户 UUID 字符串
+
+    返回:
+        缓存命中返回角色字符串（owner / admin / member），未命中或 Redis 异常返回 None（降级查库）
+    """
+    key = f"{WORKSPACE_MEMBER_PREFIX}{workspace_id}:{user_id}"
+    try:
+        return await redis_client.get(key)
+    except redis.RedisError:
+        return None
+
+
+async def set_workspace_member_role(
+    workspace_id: str, user_id: str, role: str
+) -> None:
+    """
+    将用户在指定工作空间的角色写入 Redis 缓存。
+
+    参数:
+        workspace_id: 工作空间 UUID 字符串
+        user_id: 用户 UUID 字符串
+        role: 空间内角色（owner / admin / member）
+
+    返回:
+        None
+    """
+    key = f"{WORKSPACE_MEMBER_PREFIX}{workspace_id}:{user_id}"
+    try:
+        await redis_client.set(key, role, ex=WORKSPACE_MEMBER_TTL_SECONDS)
+    except redis.RedisError:
+        pass
+
+
+async def invalidate_workspace_member_role(workspace_id: str, user_id: str) -> None:
+    """
+    主动删除指定用户在某空间的缓存角色（成员被移出或角色变更时调用，保证权限秒级生效）。
+
+    参数:
+        workspace_id: 工作空间 UUID 字符串
+        user_id: 用户 UUID 字符串
+
+    返回:
+        None
+    """
+    key = f"{WORKSPACE_MEMBER_PREFIX}{workspace_id}:{user_id}"
+    try:
+        await redis_client.delete(key)
+    except redis.RedisError:
+        pass
 
 
 async def close_redis() -> None:

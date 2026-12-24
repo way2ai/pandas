@@ -19,14 +19,26 @@ class Base(DeclarativeBase):
     pass
 
 
+def generate_uuid7() -> uuid.UUID:
+    """
+    生成基于当前毫秒时间戳有序递增的 UUIDv7（Python 3.14 标准库原生支持）。
+
+    返回:
+        uuid.UUID: 128 位 UUIDv7 对象，前 48 位为 Unix 毫秒时间戳，
+                   在 PostgreSQL B-Tree 索引中按时间顺序追加写入，减少页分裂。
+    """
+    return uuid.uuid7()
+
+
 class IdMixin:
     """
-    提供 id 字段的 Mixin
+    提供 UUIDv7 主键 id 字段的 Mixin
     """
 
+    # default=generate_uuid7 传入函数对象本身（不带括号），SQLAlchemy 每次插入新行时自动调用
     id: Mapped[uuid.UUID] = mapped_column(
         primary_key=True,
-        default=uuid.uuid4,
+        default=generate_uuid7,
     )
 
 

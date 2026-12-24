@@ -38,8 +38,8 @@ class Workflow(IdMixin, DescriptionMixin, CreatedAtMixin, UpdatedAtMixin, Base):
 
     __tablename__ = "workflows"
 
-    # 逻辑外键：指向团队 ID（Phase 1 暂用 user_id），建索引加速按团队查列表与配额统计（<=5）
-    team_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    # 逻辑外键：所属工作空间 ID（最左前缀已被联合索引 ix_workflows_ws_id 覆盖，不建冗余单列索引）
+    workspace_id: Mapped[uuid.UUID] = mapped_column()
 
     # 逻辑外键：创建人 ID（对应 users.id），不加物理 ForeignKey
     owner_id: Mapped[uuid.UUID] = mapped_column(index=True)
@@ -56,12 +56,22 @@ class Workflow(IdMixin, DescriptionMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     # 当前线上生效的发布版本 ID（未发布时为 None）；uuid.UUID | None 表示数据库可为 NULL
     published_version_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
 
+    __table_args__ = (
+        # 联合索引（最左前缀原则）：
+        # 1. 加速按空间查列表与配额统计 WHERE workspace_id = ?
+        # 2. UUIDv7 按时间有序，WHERE workspace_id = ? ORDER BY id DESC 可直接走索引免排序
+        Index("ix_workflows_ws_id", "workspace_id", "id"),
+    )
+
 
 # 版本快照是不可变记录，只需要 id + created_at，不需要 UpdatedAtMixin 和 DescriptionMixin
 class WorkflowVersion(IdMixin, CreatedAtMixin, Base):
     """工作流发布版本快照表（不可变）"""
 
     __tablename__ = "workflow_versions"
+
+    # 逻辑外键：所属工作空间 ID（为未来按 workspace_id 水平分片保留一致租户键）
+    workspace_id: Mapped[uuid.UUID] = mapped_column()
 
     # 逻辑外键：所属工作流 ID
     workflow_id: Mapped[uuid.UUID] = mapped_column(index=True)
@@ -78,10 +88,10 @@ class WorkflowVersion(IdMixin, CreatedAtMixin, Base):
     # 逻辑外键：发布人 ID（对应 users.id）
     created_by: Mapped[uuid.UUID] = mapped_column()
 
-    # 单元素元组末尾必须加逗号 (xxx,)，否则 Python 会把括号当作普通分组而不是元组！
     __table_args__ = (
         # 唯一约束兜底：防止两个并发发布请求同时生成重复的 (workflow_id, version)
         UniqueConstraint("workflow_id", "version", name="uix_workflow_version"),
+        Index("ix_workflow_versions_ws_wf", "workspace_id", "workflow_id"),
     )
 
 
@@ -91,7 +101,8 @@ class WorkflowRun(IdMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     __tablename__ = "workflow_runs"
 
     # ---- 身份与关联（id 继承自 IdMixin，直接作为 LangGraph 的 thread_id）----
-    team_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    # 最左前缀已被 ix_workflow_runs_ws_wf_created 覆盖，去掉冗余单列 index=True
+    workspace_id: Mapped[uuid.UUID] = mapped_column()
     workflow_id: Mapped[uuid.UUID] = mapped_column(index=True)
     # 调试运行草稿时为 None，运行已发布版本时填对应 workflow_versions.id
     version_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
@@ -146,9 +157,9 @@ class WorkflowRun(IdMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     )
 
     __table_args__ = (
-        # 联合索引（最左前缀原则）：加速按团队 + 工作流查“今日/近7日/近30日”历史与监控聚合
+        # 联合索引（最左前缀原则）：加速按空间 + 工作流查“今日/近7日/近30日”历史与监控聚合
         Index(
-            "ix_workflow_runs_team_wf_created", "team_id", "workflow_id", "created_at"
+            "ix_workflow_runs_ws_wf_created", "workspace_id", "workflow_id", "created_at"
         ),
         # 联合索引：加速单会话游标分页 WHERE session_id = ? AND (created_at, id) < (?, ?)
         Index("ix_workflow_runs_session_cursor", "session_id", "created_at", "id"),
@@ -159,6 +170,9 @@ class WorkflowTrigger(IdMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     """外部触发器配置表（Phase 3 启用：Webhook / Cron / Email / Open API）"""
 
     __tablename__ = "workflow_triggers"
+
+    # 逻辑外键：所属工作空间 ID
+    workspace_id: Mapped[uuid.UUID] = mapped_column()
 
     # 逻辑外键：关联工作流 ID
     workflow_id: Mapped[uuid.UUID] = mapped_column(index=True)
@@ -171,3 +185,7 @@ class WorkflowTrigger(IdMixin, CreatedAtMixin, UpdatedAtMixin, Base):
 
     # 触发器专属配置（如 Cron 表达式、Webhook Secret 哈希、邮箱匹配规则、默认 callback_url）
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+    __table_args__ = (
+        Index("ix_workflow_triggers_ws_wf", "workspace_id", "workflow_id"),
+    )

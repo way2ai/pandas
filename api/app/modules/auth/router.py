@@ -20,7 +20,6 @@ from app.modules.auth.schemas import (
     GetCodeRequest,
     LoginRequest,
     PublicKeyResult,
-    UserInfo,
 )
 
 # 创建模块级路由器，所有接口自动带上 /auth 前缀，
@@ -94,17 +93,19 @@ async def signup(body: LoginRequest, db: Annotated[AsyncSession, Depends(get_db)
 
 
 @router.get("/me")
-async def me(current_user: Annotated[User, Depends(get_current_user)]):
+async def me(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
     """
-    获取当前登录用户信息接口（通过请求头中的 JWT 自动鉴权）。
+    获取当前登录用户信息接口（含当前活跃空间 ID 与全部所属工作空间列表）。
 
     参数:
         current_user: 依赖注入解析出的当前登录 User 对象
+        db: 依赖注入的异步数据库会话
 
     返回:
-        统一成功响应字典，data 为当前用户基本信息字典
+        统一成功响应字典，data 为当前用户及工作空间信息字典
     """
-    user = UserInfo(
-        id=str(current_user.id), email=current_user.email, name=current_user.name
-    )
+    user = await service.build_user_info(db, current_user)
     return ok(user.model_dump())

@@ -1,6 +1,7 @@
 import logo from "@/assets/logo.svg";
 import "./Header.css";
 
+import { workspaceApi } from "@/services/workspaceApi";
 import { useAuthStore } from "@/stores/authStore";
 import { NavLink, useNavigate } from "react-router";
 
@@ -16,11 +17,25 @@ const navItems: NavItem[] = [
 
 export default function Header() {
   const user = useAuthStore((s) => s.user);
+  const workspaces = useAuthStore((s) => s.workspaces);
+  const currentWorkspaceId = useAuthStore((s) => s.currentWorkspaceId);
   const navigate = useNavigate();
 
   const handleLogout = () => {
     useAuthStore.getState().logout();
     navigate("/signin");
+  };
+
+  const handleSwitchWorkspace = async (nextWorkspaceId: string) => {
+    if (!nextWorkspaceId || nextWorkspaceId === currentWorkspaceId) return;
+    try {
+      await workspaceApi.switchWorkspace(nextWorkspaceId);
+      useAuthStore.getState().setCurrentWorkspaceId(nextWorkspaceId);
+      // 切换空间后刷新当前页面数据，避免页面残留上一个空间的缓存状态
+      window.location.reload();
+    } catch (err) {
+      console.error("切换工作空间失败:", err);
+    }
   };
 
   return (
@@ -42,6 +57,19 @@ export default function Header() {
 
         {user ? (
           <div className="user-area">
+            {workspaces.length > 0 && (
+              <select
+                aria-label="切换工作空间"
+                value={currentWorkspaceId || ""}
+                onChange={(e) => handleSwitchWorkspace(e.target.value)}
+              >
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name} ({ws.role})
+                  </option>
+                ))}
+              </select>
+            )}
             <span className="user-name">
               欢迎，{user.name.length > 3 ? `${user.name.slice(0, 3)}...` : user.name}
             </span>

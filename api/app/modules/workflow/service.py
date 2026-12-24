@@ -38,7 +38,7 @@ from app.modules.workflow.schemas import (
 from .schemas import WorkflowRunListItem, WorkflowRunListResult, WorkflowRunRequest
 
 # 业务常量提取到模块顶部，避免代码里到处写魔法数字 5
-MAX_WORKFLOWS_PER_TEAM = 5
+MAX_WORKFLOWS_PER_WORKSPACE = 5
 
 
 def _default_draft_graph() -> dict[str, Any]:
@@ -72,15 +72,15 @@ def _default_draft_graph() -> dict[str, Any]:
 
 # 下划线开头的函数是 Python 约定，表示“模块内部私有辅助函数”，不对外暴露
 async def _get_workflow_or_404(
-    db: AsyncSession, team_id: uuid.UUID, workflow_id: uuid.UUID
+    db: AsyncSession, workspace_id: uuid.UUID, workflow_id: uuid.UUID
 ) -> Workflow:
     """
-    统一单条查询 + 防越权（IDOR）守门员：
-    同时匹配 id、team_id 和未归档状态，别人即使猜到 UUID 也只能看到 404，不会泄露数据存在性。
+    防线 3（Service 层双条件查询 + 防 IDOR 越权守门员）：
+    同时匹配 id、workspace_id 和未归档状态，别人即使猜到 UUID 也只能看到 404，不会泄露数据存在性。
 
     参数:
         db: 异步数据库会话
-        team_id: 所属团队 ID
+        workspace_id: 所属工作空间 ID
         workflow_id: 目标工作流 UUID
 
     返回:
@@ -88,7 +88,7 @@ async def _get_workflow_or_404(
     """
     stmt = select(Workflow).where(
         Workflow.id == workflow_id,
-        Workflow.team_id == team_id,
+        Workflow.workspace_id == workspace_id,
         Workflow.status != "archived",
     )
     result = await db.execute(stmt)
@@ -100,38 +100,37 @@ async def _get_workflow_or_404(
 
 async def create_workflow(
     db: AsyncSession,
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     owner_id: uuid.UUID,
     body: WorkflowCreateRequest,
 ) -> WorkflowDetail:
     """
-    在指定团队下创建新工作流（受每团队最多 MAX_WORKFLOWS_PER_TEAM 个配额限制）。
+    在指定工作空间下创建新工作流（受每空间最多 MAX_WORKFLOWS_PER_WORKSPACE 个配额限制）。
 
     参数:
         db: 异步数据库会话
-        team_id: 所属团队 ID
+        workspace_id: 所属工作空间 ID
         owner_id: 创建者用户 ID
         body: 创建工作流请求对象（名称与描述）
 
     返回:
         新创建工作流的 WorkflowDetail 响应模型
     """
-    # 1. 统计当前团队未归档的工作流总数：SELECT count(*) FROM workflows WHERE ...
+    # 1. 统计当前工作空间未归档的工作流总数（命中联合索引 ix_workflows_ws_id 最左前缀）
     count_stmt = (
         select(func.count())
         .select_from(Workflow)
-        .where(Workflow.team_id == team_id, Workflow.status != "archived")
+        .where(Workflow.workspace_id == workspace_id, Workflow.status != "archived")
     )
-    # scalar_one() 取出聚合查询的唯一整数结果（如 0, 1, ..., 5）
     used = (await db.execute(count_stmt)).scalar_one()
-    if used >= MAX_WORKFLOWS_PER_TEAM:
+    if used >= MAX_WORKFLOWS_PER_WORKSPACE:
         raise BusinessError(
-            f"每个团队最多创建 {MAX_WORKFLOWS_PER_TEAM} 个工作流", code=400
+            f"每个工作空间最多创建 {MAX_WORKFLOWS_PER_WORKSPACE} 个工作流", code=400
         )
 
     # 2. 创建 ORM 对象（db.add 是纯内存操作不 await，commit/refresh 是网络 I/O 必须 await）
     wf = Workflow(
-        team_id=team_id,
+        workspace_id=workspace_id,
         owner_id=owner_id,
         name=body.name,
         description=body.description,
@@ -145,56 +144,55 @@ async def create_workflow(
     return WorkflowDetail.model_validate(wf)
 
 
-async def list_workflows(db: AsyncSession, team_id: uuid.UUID) -> WorkflowListResult:
+async def list_workflows(
+    db: AsyncSession, workspace_id: uuid.UUID
+) -> WorkflowListResult:
     """
-    查询指定团队下所有未归档的工作流列表（延迟加载 draft_graph 以优化性能），按更新时间倒序返回。
+    查询指定工作空间下所有未归档的工作流列表（延迟加载 draft_graph 以优化性能），按更新时间倒序返回。
 
     参数:
         db: 异步数据库会话
-        team_id: 所属团队 ID
+        workspace_id: 所属工作空间 ID
 
     返回:
         包含列表项、已用数量和配额上限的 WorkflowListResult 对象
     """
-    # 关键性能点：.options(defer(Workflow.draft_graph)) 让 SQL 不查 draft_graph 大字段！
     stmt = (
         select(Workflow)
         .options(defer(Workflow.draft_graph))
-        .where(Workflow.team_id == team_id, Workflow.status != "archived")
-        .order_by(Workflow.updated_at.desc())  # 按最近更新时间倒序排列
+        .where(Workflow.workspace_id == workspace_id, Workflow.status != "archived")
+        .order_by(Workflow.updated_at.desc())
     )
     result = await db.execute(stmt)
-    # .scalars().all() 把 SQLAlchemy 返回的每行单元素元组解包成 list[Workflow]
     workflows = result.scalars().all()
 
-    # Python 列表推导式：把每个 ORM 对象转成 WorkflowListItem
     items = [WorkflowListItem.model_validate(wf) for wf in workflows]
     return WorkflowListResult(
-        items=items, used=len(items), limit=MAX_WORKFLOWS_PER_TEAM
+        items=items, used=len(items), limit=MAX_WORKFLOWS_PER_WORKSPACE
     )
 
 
 async def get_workflow(
-    db: AsyncSession, team_id: uuid.UUID, workflow_id: uuid.UUID
+    db: AsyncSession, workspace_id: uuid.UUID, workflow_id: uuid.UUID
 ) -> WorkflowDetail:
     """
     查询单个工作流的完整详情（包含画布草稿 draft_graph）。
 
     参数:
         db: 异步数据库会话
-        team_id: 所属团队 ID
+        workspace_id: 所属工作空间 ID
         workflow_id: 目标工作流 UUID
 
     返回:
         工作流详情 WorkflowDetail 对象
     """
-    wf = await _get_workflow_or_404(db, team_id, workflow_id)
+    wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
     return WorkflowDetail.model_validate(wf)
 
 
 async def update_workflow(
     db: AsyncSession,
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     body: WorkflowUpdateRequest,
 ) -> WorkflowDetail:
@@ -203,14 +201,14 @@ async def update_workflow(
 
     参数:
         db: 异步数据库会话
-        team_id: 所属团队 ID
+        workspace_id: 所属工作空间 ID
         workflow_id: 目标工作流 UUID
         body: 更新工作流请求对象
 
     返回:
         更新后的工作流详情 WorkflowDetail 对象
     """
-    wf = await _get_workflow_or_404(db, team_id, workflow_id)
+    wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
     if body.name is not None:
         wf.name = body.name
     if body.description is not None:
@@ -224,29 +222,28 @@ async def update_workflow(
 
 async def delete_workflow(
     db: AsyncSession,
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
 ) -> None:
     """
-    软删除指定工作流：将其状态标记为 archived，保留历史记录并释放团队配额。
+    软删除指定工作流：将其状态标记为 archived，保留历史记录并释放工作空间配额。
 
     参数:
         db: 异步数据库会话
-        team_id: 所属团队 ID
+        workspace_id: 所属工作空间 ID
         workflow_id: 目标工作流 UUID
 
     返回:
         None
     """
-    wf = await _get_workflow_or_404(db, team_id, workflow_id)
-    # 软删除：改状态为 archived，既保留历史运行记录可追溯，又自动释放 5 个配额
+    wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
     wf.status = "archived"
     await db.commit()
 
 
 async def validate_workflow(
     db: AsyncSession,
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     body: WorkflowValidateRequest | None = None,
 ) -> WorkflowValidateResult:
@@ -255,14 +252,14 @@ async def validate_workflow(
 
     参数:
         db: 异步数据库会话
-        team_id: 当前团队 ID
+        workspace_id: 当前工作空间 ID
         workflow_id: 工作流 ID
         body: 可选请求体；若传入 draft_graph 则优先校验它，否则校验库里的草稿
 
     返回:
         WorkflowValidateResult（含 valid 布尔值与精确到 node_id 的错误列表）
     """
-    wf = await _get_workflow_or_404(db, team_id, workflow_id)
+    wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
 
     target_graph = (
         body.draft_graph
@@ -274,7 +271,7 @@ async def validate_workflow(
 
 
 async def prepare_workflow_run(
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     body: WorkflowRunRequest,
 ) -> GraphDSL:
@@ -283,7 +280,7 @@ async def prepare_workflow_run(
     校验不通过直接抛 BusinessError(400)，不会创建无效的运行记录。
     """
     async with AsyncSessionLocal() as db:
-        wf = await _get_workflow_or_404(db, team_id, workflow_id)
+        wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
         target_graph = (
             body.draft_graph if body.draft_graph is not None else wf.draft_graph
         )
@@ -302,7 +299,7 @@ async def prepare_workflow_run(
 
 async def list_workflow_runs(
     db: AsyncSession,
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     *,
     cursor: str | None = None,
@@ -313,22 +310,19 @@ async def list_workflow_runs(
     """
     游标分页查询工作流运行历史（强制上限 max_limit=20，且 defer 跳过大 JSONB 字段）。
     """
-    # 先校验工作流归属，防止越权查别人工作流的历史
-    await _get_workflow_or_404(db, team_id, workflow_id)
+    await _get_workflow_or_404(db, workspace_id, workflow_id)
 
-    # 硬限制每页最多 20 条
     page_size = max(1, min(limit, 20))
 
     stmt = (
         select(WorkflowRun)
-        # 延迟加载大字段，SQL 不查 inputs / outputs / interrupt_payload！
         .options(
             defer(WorkflowRun.inputs),
             defer(WorkflowRun.outputs),
             defer(WorkflowRun.interrupt_payload),
         )
         .where(
-            WorkflowRun.team_id == team_id,
+            WorkflowRun.workspace_id == workspace_id,
             WorkflowRun.workflow_id == workflow_id,
         )
     )
@@ -373,16 +367,16 @@ async def list_workflow_runs(
 
 async def get_workflow_run_trace(
     db: AsyncSession,
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     run_id: uuid.UUID,
 ) -> dict[str, Any]:
     """
-    按 run_id 按需拉取该次运行的节点明细轨迹 JSON（同时校验 team_id + workflow_id + run_id 防 IDOR 越权）。
+    按 run_id 按需拉取该次运行的节点明细轨迹 JSON（同时校验 workspace_id + workflow_id + run_id 防 IDOR 越权）。
 
     参数:
         db: 异步数据库会话
-        team_id: 当前团队 ID
+        workspace_id: 当前工作空间 ID
         workflow_id: 工作流 ID
         run_id: 运行记录 ID
 
@@ -392,7 +386,7 @@ async def get_workflow_run_trace(
     stmt = select(WorkflowRun).where(
         WorkflowRun.id == run_id,
         WorkflowRun.workflow_id == workflow_id,
-        WorkflowRun.team_id == team_id,
+        WorkflowRun.workspace_id == workspace_id,
     )
     run = (await db.execute(stmt)).scalar_one_or_none()
     if run is None:

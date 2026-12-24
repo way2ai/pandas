@@ -16,12 +16,18 @@ from app.models.base import (
     DescriptionMixin,
     IdMixin,
     UpdatedAtMixin,
+    generate_uuid7,
 )
 from app.models.workflow import (
     Workflow,
     WorkflowRun,
     WorkflowTrigger,
     WorkflowVersion,
+)
+from app.models.workspace import (
+    Workspace,
+    WorkspaceInvitation,
+    WorkspaceMember,
 )
 
 # __all__ 是 Python 模块的特殊变量（字符串列表）：
@@ -40,6 +46,10 @@ __all__ = [
     "WorkflowRun",
     "WorkflowTrigger",
     "WorkflowVersion",
+    "Workspace",
+    "WorkspaceInvitation",
+    "WorkspaceMember",
+    "generate_uuid7",
     "role_permission",
     "user_role",
 ]

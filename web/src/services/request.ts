@@ -19,11 +19,15 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
   // 注入其他请求头
   const locale = localStorage.getItem("locale") || "zh-CN";
   const timestamp = Date.now().toString();
-  const token = useAuthStore.getState().token;
+  const { token, currentWorkspaceId } = useAuthStore.getState();
   headers.set("X-Way2ai-Locale", locale);
   headers.set("X-Way2ai-Timestamp", timestamp);
   if (token) {
     headers.set("X-Way2ai-Authorization", `Bearer ${token}`);
+  }
+  // 自动注入当前工作空间 ID，供后端入口依赖 get_current_workspace 校验成员归属
+  if (currentWorkspaceId && !headers.has("X-Workspace-Id")) {
+    headers.set("X-Workspace-Id", currentWorkspaceId);
   }
 
   // 二：发送请求

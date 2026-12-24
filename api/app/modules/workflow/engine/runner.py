@@ -29,6 +29,7 @@ from sqlalchemy import update
 
 from app.extensions.database import AsyncSessionLocal
 from app.extensions.storage import trace_storage
+from app.models.base import generate_uuid7
 from app.models.workflow import WorkflowRun
 from app.modules.workflow.engine.compiler import compile_graph
 from app.modules.workflow.engine.nodes import NodeContext
@@ -55,7 +56,7 @@ def _mask_sensitive(obj: Any) -> Any:
 
 async def create_run_record(
     *,
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     inputs: dict[str, Any],
     trigger_type: str = "debug",
@@ -68,11 +69,11 @@ async def create_run_record(
     返回:
         新建运行实例的 UUID（同时作为 run_id 与 LangGraph thread_id）
     """
-    run_id = uuid.uuid4()
+    run_id = generate_uuid7()
     async with AsyncSessionLocal() as db:
         run = WorkflowRun(
             id=run_id,
-            team_id=team_id,
+            workspace_id=workspace_id,
             workflow_id=workflow_id,
             trigger_type=trigger_type,
             end_user_id=end_user_id,
@@ -124,7 +125,7 @@ async def _finish_run_record(
 async def execute_workflow_run(
     *,
     run_id: uuid.UUID,
-    team_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     dsl: GraphDSL,
     inputs: dict[str, Any],
@@ -133,8 +134,8 @@ async def execute_workflow_run(
     # 局部变量
     ## 运行id
     run_id_str = str(run_id)
-    ## 运行轨迹key（落盘 JSON 文件名）
-    trace_key = f"{team_id}/{workflow_id}/{run_id_str}.json"
+    ## 运行轨迹key（落盘 JSON 文件名，按 workspace_id 隔离目录）
+    trace_key = f"{workspace_id}/{workflow_id}/{run_id_str}.json"
     ## 计时器
     t0 = time.perf_counter()
     ## 轨迹事件列表（落盘 JSON 内容）

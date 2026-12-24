@@ -15,6 +15,7 @@ from app.extensions import database
 from app.modules.agent.router import router as agent_router
 from app.modules.auth.router import router as auth_router
 from app.modules.workflow.router import router as workflow_router
+from app.modules.workspace.router import router as workspace_router
 
 
 # @asynccontextmanager 是装饰器语法：
@@ -77,6 +78,7 @@ def create_app() -> FastAPI:
     application.include_router(agent_router, prefix="/api")
     application.include_router(auth_router, prefix="/api")
     application.include_router(workflow_router, prefix="/api")
+    application.include_router(workspace_router, prefix="/api")
 
     return application
 

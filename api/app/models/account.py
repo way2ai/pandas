@@ -9,6 +9,8 @@ RBAC（Role-Based Access Control）模型，用于基于角色的权限管理
 关系表：user_roles, role_permissions
 """
 
+import uuid
+
 from sqlalchemy import Column, ForeignKey, Table, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -31,6 +33,8 @@ class User(IdMixin, CreatedAtMixin, Base):
     name: Mapped[str] = mapped_column()
     password_hash: Mapped[str] = mapped_column()
     is_active: Mapped[bool] = mapped_column(default=True)
+    # 记住用户最近一次活跃的 Workspace ID（逻辑外键，跨设备持久化，允许初始为 None）
+    last_workspace_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
 
 
 class Role(IdMixin, DescriptionMixin, Base):
@@ -59,10 +63,8 @@ class Permission(IdMixin, DescriptionMixin, Base):
     )
 
 
+# 用户-角色关系表
 user_role = Table(
-    """
-    用户-角色关系表
-    """
     "user_roles",
     # metadata 用来指定表的元数据，通常使用 Base.metadata
     # 元数据，用于存储表的结构信息
@@ -73,10 +75,9 @@ user_role = Table(
     Column("user_id", ForeignKey("users.id"), primary_key=True),
     Column("role_id", ForeignKey("roles.id"), primary_key=True),
 )
+
+# 角色-权限关系表
 role_permission = Table(
-    """
-    角色-权限关系表
-    """
     "role_permissions",
     Base.metadata,
     Column("role_id", ForeignKey("roles.id"), primary_key=True),

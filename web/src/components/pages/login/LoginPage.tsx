@@ -1,44 +1,50 @@
-// **端网页登录：不要用 sha256 签名，优先 RSA 加密密码 + 验证码 + 限流；
+// **端网页登录/注册：不要用 sha256 签名，优先 RSA 加密密码 + 验证码 + 限流；
 // 内部后台登录，想加可以加，但别指望它防逆向爆破。**
 
-import { http } from "@/services/request";
+import { authApi } from "@/services/authApi";
+import { workspaceApi, type InvitationPreviewResult } from "@/services/workspaceApi";
+import { useAuthStore } from "@/stores/authStore";
 import JSEncrypt from "jsencrypt";
 import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import "./LoginPage.css";
 
-import { useAuthStore } from "@/stores/authStore";
-
-interface LoginResult {
-  token: string;
-  user: { id: string; name: string; email: string };
+interface AuthPageProps {
+  /** 页面模式：signin（登录）或 signup（注册） */
+  mode?: "signin" | "signup";
 }
 
-interface PublicKeyResult {
-  publicKey: string;
-}
-
-export default function Login() {
+export default function Login({ mode = "signin" }: AuthPageProps) {
+  const isSignup = mode === "signup";
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // 未注册用户通过邀请链接进入 /signup?inviteToken=xxx 时提取令牌
+  const inviteToken = searchParams.get("inviteToken") || "";
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [verifyCode, setVerifyCode] = useState("");
 
   const [countdown, setCountdown] = useState(0); // 倒计时
-  const [isLoggingIn, setIsLoggingIn] = useState(false); // 防止重复点击
-
+  const [isSubmitting, setIsSubmitting] = useState(false); // 防止重复点击
   const [publicKey, setPublicKey] = useState("");
+  const [inviteInfo, setInviteInfo] = useState<InvitationPreviewResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState("");
 
+  // 1. 拉取 RSA 公钥
   useEffect(() => {
-    let ignore = false; // 当前轮次的专属开关
+    let ignore = false;
 
     const fetchPublicKey = async (): Promise<void> => {
       try {
-        const data = await http.get<PublicKeyResult>("/auth/publicKey");
+        const data = await authApi.getPublicKey();
         if (!ignore) setPublicKey(data.publicKey);
       } catch (error) {
-        alert(error instanceof Error ? error.message : "网络异常，清重试");
+        if (!ignore) {
+          setErrorMsg(error instanceof Error ? error.message : "获取公钥失败，请重试");
+        }
       }
     };
     fetchPublicKey();
@@ -47,7 +53,38 @@ export default function Login() {
     };
   }, []);
 
-  // useEffect 处理倒计时，组件卸载时清除定时器，防止内存泄漏
+  // 2. 若注册页 URL 带了 inviteToken，预先拉取邀请信息并自动回填邮箱
+  useEffect(() => {
+    if (!isSignup || !inviteToken) {
+      setInviteInfo(null);
+      return;
+    }
+    let ignore = false;
+    workspaceApi
+      .previewInvitation(inviteToken)
+      .then((info) => {
+        if (!ignore) {
+          setInviteInfo(info);
+          setEmail(info.email);
+        }
+      })
+      .catch((error) => {
+        if (!ignore) {
+          setErrorMsg(error instanceof Error ? error.message : "邀请链接无效或已过期");
+        }
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [isSignup, inviteToken]);
+
+  // 3. 切换登录/注册模式时清空错误提示与确认密码
+  useEffect(() => {
+    setErrorMsg("");
+    setConfirmPassword("");
+  }, [mode]);
+
+  // 4. 倒计时定时器，组件卸载时清除防止内存泄漏
   const isCounting = countdown > 0;
   useEffect(() => {
     if (!isCounting) return;
@@ -59,79 +96,120 @@ export default function Login() {
   }, [isCounting]);
 
   const handleGetCode = async (): Promise<void> => {
-    if (!email.trim()) {
-      alert("请输入邮箱");
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail) {
+      setErrorMsg("请输入邮箱");
       return;
     }
 
+    setErrorMsg("");
     try {
-      await http.post("/auth/getCode", { email });
-      alert("验证码已发送，清查收邮箱");
+      await authApi.getCode(trimmedEmail);
       setCountdown(60);
     } catch (error) {
-      // TS 里 error 默认时 unknown，需判断一下类型
-      alert(error instanceof Error ? error.message : "网络异常，清重试");
+      setErrorMsg(error instanceof Error ? error.message : "发送验证码失败，请重试");
     }
   };
 
-  const handleLogin = async (e: React.SubmitEvent<HTMLFormElement>): Promise<void> => {
-    // preventDefault()
-    // 阻止浏览器提交表单时“刷新页面”的默认行为，把控制权交回给 React
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
+    setErrorMsg("");
 
-    if (!email || !password || !verifyCode) {
-      alert("请填写完整的登录信息");
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !password || !verifyCode) {
+      setErrorMsg(isSignup ? "请填写完整的注册信息" : "请填写完整的登录信息");
       return;
     }
 
-    setIsLoggingIn(true);
+    if (isSignup) {
+      if (password.length < 6) {
+        setErrorMsg("密码长度不能少于 6 位");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMsg("两次输入的密码不一致");
+        return;
+      }
+    }
+
+    if (!publicKey) {
+      setErrorMsg("加密公钥尚未加载，请稍后重试");
+      return;
+    }
+
+    setIsSubmitting(true);
 
     try {
       const encrypt = new JSEncrypt();
       encrypt.setPublicKey(publicKey);
       const encryptedPassword = encrypt.encrypt(password);
+      if (!encryptedPassword) {
+        throw new Error("密码加密失败，请重试");
+      }
 
-      const data = await http.post<LoginResult>("/auth/signin", {
-        email,
-        password: encryptedPassword,
-        verifyCode,
-      });
+      const data = isSignup
+        ? await authApi.signup({
+            email: trimmedEmail,
+            password: encryptedPassword,
+            verifyCode: verifyCode.trim(),
+            inviteToken: inviteToken || undefined,
+          })
+        : await authApi.signin({
+            email: trimmedEmail,
+            password: encryptedPassword,
+            verifyCode: verifyCode.trim(),
+          });
 
-      // 用 Zustand 更新全局用户状态
+      // Zustand 自动保存 token、user、currentWorkspaceId 与 workspaces 列表
       useAuthStore.getState().login(data.token, data.user);
-
-      // 登录成功后可以跳转到首页
       navigate("/", { replace: true });
-
-      // 改成右边弹出提示窗口
-      alert("登录成功");
     } catch (error) {
-      alert(error instanceof Error ? error.message : "网络异常，清重试");
+      setErrorMsg(error instanceof Error ? error.message : "网络异常，请重试");
     } finally {
-      setIsLoggingIn(false);
+      setIsSubmitting(false);
     }
   };
 
   return (
     <div className="login">
-      <form className="login-form" onSubmit={handleLogin}>
-        <p className="login-header">登录</p>
+      <form className="login-form" onSubmit={handleSubmit}>
+        <p className="login-header">{isSignup ? "注册" : "登录"}</p>
+
+        {inviteInfo && (
+          <div className="login-banner">
+            受邀加入工作空间「{inviteInfo.workspaceName}」（角色：{inviteInfo.role}）
+          </div>
+        )}
+
+        {errorMsg && <div className="login-error">{errorMsg}</div>}
+
         <input
           required
           className="login-input-user"
-          type="text"
+          type="email"
           placeholder="邮箱"
           value={email}
+          disabled={Boolean(inviteInfo)}
           onChange={(e) => setEmail(e.target.value)}
         />
         <input
           className="login-input-pwd"
           type="password"
-          placeholder="密码"
+          placeholder={isSignup ? "密码（至少 6 位）" : "密码"}
           value={password}
           required
           onChange={(e) => setPassword(e.target.value)}
         />
+        {isSignup && (
+          <input
+            className="login-input-confirm-pwd"
+            type="password"
+            placeholder="确认密码"
+            value={confirmPassword}
+            required
+            onChange={(e) => setConfirmPassword(e.target.value)}
+          />
+        )}
         <input
           className="login-input-code"
           type="text"
@@ -146,11 +224,23 @@ export default function Login() {
           onClick={handleGetCode}
           disabled={isCounting}
         >
-          点击获取验证码 {isCounting && `(${countdown}s)`}
+          {isCounting ? `重新获取 (${countdown}s)` : "获取验证码"}
         </button>
-        <button type="submit" className="primary-btn login-btn" disabled={isLoggingIn}>
-          登录
+        <button type="submit" className="primary-btn login-btn" disabled={isSubmitting}>
+          {isSubmitting ? (isSignup ? "注册中..." : "登录中...") : isSignup ? "注册" : "登录"}
         </button>
+
+        <div className="login-footer">
+          {isSignup ? (
+            <>
+              已有账号？<Link to="/signin">去登录</Link>
+            </>
+          ) : (
+            <>
+              还没有账号？<Link to="/signup">去注册</Link>
+            </>
+          )}
+        </div>
       </form>
     </div>
   );

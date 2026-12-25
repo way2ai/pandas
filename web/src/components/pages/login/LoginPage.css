@@ -20,13 +20,6 @@
 
   display: grid;
   grid-template-columns: 1fr auto;
-  grid-template-rows: auto auto auto auto auto;
-  grid-template-areas:
-    "header header"
-    "userInput userInput"
-    "pwdInput pwdInput"
-    "codeInput getCodeBtn"
-    "loginBtn loginBtn";
   gap: 1rem;
   border-radius: 1rem;
 }
@@ -40,27 +33,49 @@
   font-weight: 700;
   /* 文字水平居中 */
   text-align: center;
-  grid-area: header;
+  grid-column: 1 / -1;
 }
 
-.login-input-user {
-  grid-area: userInput;
+.login-banner {
+  grid-column: 1 / -1;
+  padding: 0.65rem 0.9rem;
+  border-radius: 0.5rem;
+  background-color: rgba(70, 34, 197, 0.08);
+  color: var(--color-primary);
+  font-size: 0.875rem;
 }
 
-.login-input-pwd {
-  grid-area: pwdInput;
+.login-error {
+  grid-column: 1 / -1;
+  padding: 0.65rem 0.9rem;
+  border-radius: 0.5rem;
+  background-color: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+  font-size: 0.875rem;
 }
 
-.login-input-code {
-  grid-area: codeInput;
+.login-input-user,
+.login-input-pwd,
+.login-input-confirm-pwd,
+.login-btn,
+.login-footer {
+  grid-column: 1 / -1;
 }
 
-.login-btn {
-  grid-area: loginBtn;
+.login-footer {
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--color-muted);
 }
 
-.login-getcode-btn {
-  grid-area: getCodeBtn;
+.login-footer a {
+  color: var(--color-primary);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.login-footer a:hover {
+  text-decoration: underline;
 }
 
 .login-form input {

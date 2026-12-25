@@ -78,12 +78,20 @@ export default function Header() {
             </button>
           </div>
         ) : (
-          <NavLink
-            to="/signin"
-            className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
-          >
-            登录
-          </NavLink>
+          <div className="user-area">
+            <NavLink
+              to="/signin"
+              className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
+            >
+              登录
+            </NavLink>
+            <NavLink
+              to="/signup"
+              className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
+            >
+              注册
+            </NavLink>
+          </div>
         )}
       </nav>
     </header>

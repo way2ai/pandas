@@ -26,8 +26,8 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
     headers.set("X-Way2ai-Authorization", `Bearer ${token}`);
   }
   // 自动注入当前工作空间 ID，供后端入口依赖 get_current_workspace 校验成员归属
-  if (currentWorkspaceId && !headers.has("X-Workspace-Id")) {
-    headers.set("X-Workspace-Id", currentWorkspaceId);
+  if (currentWorkspaceId && !headers.has("X-Way2ai-Workspace-Id")) {
+    headers.set("X-Way2ai-Workspace-Id", currentWorkspaceId);
   }
 
   // 二：发送请求

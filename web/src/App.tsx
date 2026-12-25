@@ -14,7 +14,7 @@ interface RequireAuthProps {
 
 function RequireAuth({ children }: RequireAuthProps) {
   const user = useAuthStore((s) => s.user);
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/signin" replace />;
   return <>{children}</>;
 }
 
@@ -34,7 +34,15 @@ function App() {
             path="/signin"
             element={
               <RedirectIfAuth>
-                <Login />
+                <Login mode="signin" />
+              </RedirectIfAuth>
+            }
+          />
+          <Route
+            path="/signup"
+            element={
+              <RedirectIfAuth>
+                <Login mode="signup" />
               </RedirectIfAuth>
             }
           />

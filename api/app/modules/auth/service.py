@@ -121,7 +121,7 @@ async def signin_user(db: AsyncSession, body: LoginRequest) -> LoginResult:
     if not existing_user.is_active:
         raise BusinessError("用户已被禁用")
 
-    # JWT 只存 user_id，工作空间上下文通过前端请求头 X-Workspace-Id 传递
+    # JWT 只存 user_id，工作空间上下文通过前端请求头 X-Way2ai-Workspace-Id 传递
     token = security.create_access_token(subject=str(existing_user.id))
     user_info = await build_user_info(db, existing_user)
     return LoginResult(token=token, user=user_info)
@@ -145,12 +145,26 @@ async def signup_user(db: AsyncSession, body: LoginRequest) -> LoginResult:
         包含 JWT 访问令牌和新用户（含空间列表）信息的 LoginResult 对象
     """
     normalized_email = body.email.strip().lower()
+
+    # 1. 校验邮箱验证码（与登录保持一致，一次性有效）
+    if not await cache.verify_code(normalized_email, body.verifyCode):
+        raise BusinessError("验证码错误或已过期")
+
+    # 2. 用私钥解密前端 RSA 加密后的密码
+    try:
+        password = security.decrypt_password(body.password)
+    except Exception as exc:
+        raise BusinessError("密码解密失败，请重新输入") from exc
+
+    if len(password) < 6:
+        raise BusinessError("密码长度不能少于 6 位")
+
+    # 3. 检查邮箱是否已注册
     stmt = select(User).where(User.email == normalized_email)
     existing_user = (await db.execute(stmt)).scalar_one_or_none()
     if existing_user:
         raise BusinessError("用户已存在")
 
-    password = "123"
     password_hash = security.hash_password(password)
     new_user = User(
         email=normalized_email,

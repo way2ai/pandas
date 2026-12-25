@@ -65,7 +65,7 @@ async def list_members(
     ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    """获取当前工作空间（由 X-Workspace-Id 指定）的成员列表"""
+    """获取当前工作空间（由 X-Way2ai-Workspace-Id 指定）的成员列表"""
     members = await service.list_workspace_members(db, ctx.workspace_id)
     return ok([m.model_dump(mode="json") for m in members])
 

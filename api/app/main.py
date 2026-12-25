@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core import security
 from app.core.response import BusinessError, business_error_handler
-from app.extensions import database
+from app.extensions import cache, database
 from app.modules.agent.router import router as agent_router
 from app.modules.auth.router import router as auth_router
 from app.modules.workflow.router import router as workflow_router
@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
     # -- yield 之后的代码（应用关闭时执行）--
     # 异步引擎的 dispose() 也是协程方法，关闭时优雅释放 PG 和 Redis 连接池
     await database.engine.dispose()
-    await database.close_redis()
+    await cache.close_redis()
 
 
 # 应用工厂模式（Application Factory）：用函数创建 app 实例，

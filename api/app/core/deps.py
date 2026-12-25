@@ -3,7 +3,7 @@
 
 提供 FastAPI 依赖注入所需的函数：
     - get_current_user: 校验 JWT，返回当前登录用户（认证“你是谁”）
-    - get_current_workspace: 校验 X-Workspace-Id 成员归属，返回 WorkspaceContext（防线 1）
+    - get_current_workspace: 校验 X-Way2ai-Workspace-Id 成员归属，返回 WorkspaceContext（防线 1）
     - require_workspace_admin: 校验空间内管理员角色 owner/admin（防线 2）
 """
 
@@ -37,7 +37,7 @@ class WorkspaceContext:
 
 async def get_current_user(
     db: Annotated[AsyncSession, Depends(get_db)],
-    authorization: Annotated[str | None, Header(alias="X-Way2AI-Authorization")] = None,
+    authorization: Annotated[str | None, Header(alias="X-Way2ai-Authorization")] = None,
 ) -> User:
     """
     获取当前用户。
@@ -52,7 +52,7 @@ async def get_current_user(
         当前用户 ORM 对象
     """
     if authorization is None:
-        raise BusinessError("X-Way2AI-Authorization header missing", code=401)
+        raise BusinessError("X-Way2ai-Authorization header missing", code=401)
 
     if not authorization.startswith("Bearer "):
         raise BusinessError("Invalid token format: Bearer xxx", code=401)
@@ -77,28 +77,28 @@ async def get_current_workspace(
     # 依赖链：FastAPI 自动先执行 get_current_user 拿到可信的当前用户
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    # 从请求头读取 X-Workspace-Id（HTTP 头大小写不敏感，前端传 X-Workspace-Id 即可匹配）
-    raw_workspace_id: Annotated[str | None, Header(alias="X-Workspace-Id")] = None,
+    # 从请求头读取 X-Way2ai-Workspace-Id（HTTP 头大小写不敏感，前端传 X-Way2ai-Workspace-Id 即可匹配）
+    raw_workspace_id: Annotated[str | None, Header(alias="X-Way2ai-Workspace-Id")] = None,
 ) -> WorkspaceContext:
     """
     防线 1（入口统一成员校验）：校验当前登录用户是否属于请求头指定的 Workspace，
-    彻底拦截“篡改 X-Workspace-Id 越权访问其他团队”的请求。
+    彻底拦截“篡改 X-Way2ai-Workspace-Id 越权访问其他团队”的请求。
 
     参数:
         current_user: JWT 解析出的当前可信用户
         db: 异步数据库会话
-        raw_workspace_id: 请求头 X-Workspace-Id 传入的目标空间 ID 字符串
+        raw_workspace_id: 请求头 X-Way2ai-Workspace-Id 传入的目标空间 ID 字符串
 
     返回:
         包含 workspace_id、user、role 的只读 WorkspaceContext 对象
     """
     if not raw_workspace_id:
-        raise BusinessError("X-Workspace-Id header missing", code=400)
+        raise BusinessError("X-Way2ai-Workspace-Id header missing", code=400)
 
     try:
         workspace_id = uuid.UUID(raw_workspace_id)
     except ValueError as exc:
-        raise BusinessError("Invalid X-Workspace-Id format", code=400) from exc
+        raise BusinessError("Invalid X-Way2ai-Workspace-Id format", code=400) from exc
 
     ws_id_str = str(workspace_id)
     user_id_str = str(current_user.id)

@@ -1,0 +1,51 @@
+# services 下面定义所有要一起启动的容器服务
+services:
+  # 服务 1：PostgreSQL 关系型数据库
+  postgres:
+    # 使用官方轻量版镜像（alpine 体积小、启动快）
+    image: postgres:16-alpine
+    # 给容器起个固定名字，方便用 docker logs pandas-postgres 查日志
+    container_name: pandas-postgres
+    # 容器异常退出或电脑重启后自动拉起（手动 docker compose down 停止的不会自启）
+    restart: unless-stopped
+    # environment 给容器注入环境变量，${VAR:-默认值} 表示优先读根目录 .env，没配就用默认值
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pandas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-123}
+      POSTGRES_DB: ${POSTGRES_DB:-pandas}
+    # 端口映射："宿主机端口:容器内端口"，让本机 FastAPI 能通过 localhost:5432 连进去
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    # 数据卷挂载：把容器内数据目录持久化到命名卷，防止容器重建后数据全丢
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # 健康检查：定期探测 PG 是否真正准备好接受连接（不只是进程启动了）
+    healthcheck:
+      # pg_isready 是 PG 自带探活命令，-U 指定用户名，-d 指定库名
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pandas} -d ${POSTGRES_DB:-pandas}"]
+      interval: 5s      # 每 5 秒检查一次
+      timeout: 5s       # 单次检查超时 5 秒
+      retries: 5        # 连续失败 5 次才判定为 unhealthy
+
+  # 服务 2：Redis 缓存与并发控制
+  redis:
+    image: redis:7-alpine
+    container_name: pandas-redis
+    restart: unless-stopped
+    # 启动命令：--appendonly yes 开启 AOF 持久化（重启不丢数据），--requirepass 设置访问密码
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-123}
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      # 用 redis-cli 发 PING，收到 PONG 说明 Redis 正常就绪
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-123}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+# volumes 顶层声明命名数据卷（由 Docker 托管存储位置，比直接挂宿主机目录少踩权限坑）
+volumes:
+  postgres_data:
+  redis_data:

@@ -27,7 +27,7 @@ router = APIRouter(prefix="/workflows", tags=["workflow"])
 async def create_workflow(
     body: WorkflowCreateRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    # 防线 1：依赖注入自动校验 JWT + X-Workspace-Id 成员归属，拿到可信空间上下文
+    # 防线 1：依赖注入自动校验 JWT + X-Way2ai-Workspace-Id 成员归属，拿到可信空间上下文
     ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
 ):
     """

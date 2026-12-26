@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.core.model_runtime.llm_client import stream_chat
@@ -10,9 +12,24 @@ from .base_node import BaseNode, NodeContext
 class ModelParams(BaseModel):
     """LLM 模型参数配置"""
 
+    # 温度：
+    # 越低越严谨确定（适合代码/分类/抽取，如 0~0.3），
+    # 越高越发散有创意（适合写作，如 0.8~1.2）
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
-    top_p: float | None = Field(default=None, ge=0.0, le=1.0)
-    top_k: int | None = Field(default=None, ge=1)
+    # 固定随机种子，尽量让相同输入复现相同输出（用于调试/评测）
+    seed: int | None = Field(default=None, ge=0)
+    # 最大 token 数限制
+    max_tokens: int | None = Field(default=None, ge=1)
+    # 停止词列表
+    stop: list[str] | None = Field(default=None)
+    # 一次生成几条候选回复
+    n: int = Field(default=1, ge=1, le=3)
+    # 存在惩罚。值越大，越鼓励模型聊没提过的新话题。
+    presence_penalty: float = Field(default=0.0, ge=-2.0, le=2.0)
+    # 频率惩罚。值越大，越抑制模型反复说同一个词。
+    frequency_penalty: float = Field(default=0.0, ge=-2.0, le=2.0)
+    # （部分推理模型如 o3 / Gemini / DeepSeek 扩展）：控制思考深度
+    reasoning_effort: Literal["low", "medium", "high"] | None = Field(default=None)
 
 
 class LlmNodeConfig(BaseModel):
@@ -45,7 +62,7 @@ class LlmNode(BaseNode):
         返回:
             dict: 包含 reasoning_content、text 和 usage 的字典
         """
-        system_prompt = render_template(self.cfg.system_prompt, state["node_outpus"])
+        system_prompt = render_template(self.cfg.system_prompt, state["node_outputs"])
         user_prompt = render_template(self.cfg.user_prompt, state["node_outputs"])
 
         async def _on_chunk(chunk_type: str, delta: str) -> None:
@@ -57,7 +74,6 @@ class LlmNode(BaseNode):
             model_name=self.cfg.model_name,
             model_provider=self.cfg.model_provider,
             temperature=self.cfg.model_params.temperature,
-            top_p=self.cfg.model_params.top_p,
             timeout_sec=self.cfg.timeout_sec,
             separate_reasoning=self.cfg.separate_reasoning,
             on_chunk=_on_chunk if ctx.on_llm_chunk is not None else None,

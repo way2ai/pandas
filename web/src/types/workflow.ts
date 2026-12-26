@@ -1,0 +1,212 @@
+// 字面量联合类型
+//（等价于 Python 的 Literal["start", "llm", ...]）
+export type WorkflowNodeType = "start" | "end" | "llm" | "condition" | "http";
+
+export interface NodePosition {
+  x: number;
+  y: number;
+}
+
+// Record<string, unknown> 是 TS 内置工具类型，
+// 等价于 Python 的 dict[str, Any]
+export interface NodeData {
+  config: Record<string, any>;
+}
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  type: WorkflowNodeType;
+  position: NodePosition;
+  data: NodeData;
+}
+
+export interface GraphEdge {
+  id: string;
+  // ?: 表示可选属性（前端不传或后端返回 null 时都兼容）
+  label?: string | null;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+}
+
+export interface GraphDSL {
+  version: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+// 工作流 CRUD & 校验响应模型（对应 schemas.py）
+export interface WorkflowListItem {
+  id: string;
+  name: string;
+  description: string | null;
+  status: "draft" | "published" | "archived";
+  published_version_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// interface extends 继承
+// （和 Python 的 class WorkflowDetail(WorkflowListItem) 一样！）
+export interface WorkflowDetail extends WorkflowListItem {
+  draft_graph: GraphDSL;
+}
+
+export interface WorkflowListResult {
+  items: WorkflowListItem[];
+  used: number;
+  limit: number;
+}
+
+export interface ValidationErrorItem {
+  node_id: string | null;
+  field: string | null;
+  edge_id: string | null;
+  message: string;
+}
+
+export interface WorkflowValidateResult {
+  valid: boolean;
+  errors: ValidationErrorItem[];
+}
+
+// ---- 判别联合类型（Discriminated Union）：TS 最强特性之一！----
+// 每个分支都有相同的字面量标签字段 event，后续写 switch (evt.event) 时，
+// TS 会自动收窄 data 的精确类型并给出完美自动补全！
+export type WorkflowSSEEvent =
+  | {
+      event: "run_started";
+      data: { run_id: string; started_at: string };
+    }
+  | {
+      event: "node_started";
+      data: { run_id: string; node_id: string; node_type: WorkflowNodeType; step_index: number };
+    }
+  | {
+      event: "llm_chunk";
+      data: { run_id: string; node_id: string; chunk_type: "reasoning" | "text"; delta: string };
+    }
+  | {
+      event: "node_finished";
+      data: {
+        run_id: string;
+        node_id: string;
+        step_index: number;
+        outputs: Record<string, unknown>;
+        duration_ms: number;
+        usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | null;
+      };
+    }
+  | {
+      event: "node_failed";
+      data: { run_id: string; node_id: string; error: string; is_timeout: boolean };
+    }
+  | {
+      event: "run_finished";
+      data: {
+        run_id: string;
+        outputs: Record<string, unknown>;
+        total_steps: number;
+        total_tokens_in: number;
+        total_tokens_out: number;
+        total_cost_usd: string;
+        duration_ms: number;
+      };
+    }
+  | { event: "run_failed"; data: { run_id: string; error: string; failed_node_id: string | null } }
+  | { event: "ping"; data: { ts: number } };
+
+export interface StartVariable {
+  name: string;
+  type: "string" | "number" | "boolean" | "object" | "array";
+  required: boolean;
+  default: unknown;
+}
+
+export interface StartNodeConfig {
+  variables: StartVariable[];
+}
+
+export type ModelParams = {
+  temperature: number;
+  seed: number | null;
+  max_tokens: number | null;
+  stop: string[] | null;
+  n: number;
+  presence_penalty: number;
+  frequency_penalty: number;
+  reasoning_effort: "low" | "medium" | "high" | null;
+};
+
+export interface LlmNodeConfig {
+  model_name: string;
+  model_provider: string;
+  model_params: ModelParams;
+  system_prompt: string;
+  user_prompt: string;
+  timeout_sec: number;
+  retry_count: number;
+  separate_reasoning: boolean;
+}
+
+export type ConditionRule = {
+  variable: string;
+  operator: "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "contains" | "is_empty" | "not_empty";
+  value: unknown;
+};
+
+export type ConditionBranch = {
+  handle_id: string;
+  logical_operator: "and" | "or";
+  conditions: ConditionRule[];
+};
+
+export interface ConditionNodeConfig {
+  branches: ConditionBranch[];
+  readonly default_handle: "default";
+}
+
+export interface HttpNodeConfig {
+  method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
+  url: string;
+  headers: Record<string, string>;
+  query_params: Record<string, string>;
+  body_type: "none" | "form-data" | "x-www-form-urlencoded" | "json" | "raw" | "binary";
+  body: unknown;
+  timeout_sec: number;
+}
+
+export interface EndNodeConfig {
+  out_text: string;
+}
+
+export interface WorkflowRunRequest {
+  mode: "debug" | "published";
+  inputs: Record<string, unknown>;
+  session_id?: string | null;
+  draft_graph?: Record<string, unknown> | null;
+}
+
+export interface WorkflowRunListItem {
+  id: string;
+  workflow_id: string;
+  trigger_type: string;
+  session_id: string | null;
+  status: string;
+  total_steps: number;
+  total_cost_usd: number;
+  total_tokens_in: number;
+  total_tokens_out: number;
+  duration_ms: number;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string | null;
+}
+
+export interface WorkflowRunListResult {
+  items: WorkflowRunListItem[];
+  next_cursor: string | null;
+  has_more: boolean;
+}

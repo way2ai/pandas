@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 :root {
   /* 页面柔和的浅灰背景底色，衬托白色卡片 */
   --bg-page: #f1f5f9;

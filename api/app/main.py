@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core import security
 from app.core.response import BusinessError, business_error_handler
-from app.extensions import cache, database
+from app.extensions import cache, checkpointer, database
 from app.modules.agent.router import router as agent_router
 from app.modules.auth.router import router as auth_router
 from app.modules.workflow.router import router as workflow_router
@@ -43,10 +43,13 @@ async def lifespan(app: FastAPI):
     # load_or_create_database 现在是协程函数，必须 await 才会真正建表！
     # （如果不写 await，Python 只会返回一个 coroutine 对象并报 RuntimeWarning，表根本不会创建）
     await database.load_or_create_database()
+    # 初始化 LangGraph PostgreSQL Checkpointer（自动建 checkpoints 等内部表）
+    await checkpointer.init_checkpointer()
     yield
 
     # -- yield 之后的代码（应用关闭时执行）--
-    # 异步引擎的 dispose() 也是协程方法，关闭时优雅释放 PG 和 Redis 连接池
+    # 异步引擎的 dispose() 也是协程方法，关闭时优雅释放 PG、Checkpointer 和 Redis 连接池
+    await checkpointer.close_checkpointer()
     await database.engine.dispose()
     await cache.close_redis()
 

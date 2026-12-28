@@ -11,6 +11,7 @@ import type {
   ConditionNodeConfig,
   EndNodeConfig,
   HttpNodeConfig,
+  HumanNodeConfig,
   LlmNodeConfig,
   StartNodeConfig,
 } from "@/types/workflow";
@@ -81,6 +82,12 @@ export function NodeConfigPanel() {
       {node.type === "http" && (
         <HttpConfigForm
           cfg={node.data.config as unknown as HttpNodeConfig}
+          onChange={patchConfig}
+        />
+      )}
+      {node.type === "human" && (
+        <HumanConfigForm
+          cfg={node.data.config as unknown as HumanNodeConfig}
           onChange={patchConfig}
         />
       )}
@@ -389,6 +396,37 @@ function HttpConfigForm({
           />
         </div>
       )}
+    </div>
+  );
+}
+
+// 6. Human 人工审批节点表单
+function HumanConfigForm({
+  cfg,
+  onChange,
+}: {
+  cfg: HumanNodeConfig;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <Label>审批标题</Label>
+        <Input
+          placeholder="例如：上线发布审批"
+          value={cfg.title ?? "人工审批"}
+          onChange={(e) => onChange({ title: e.target.value })}
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label>审批提示文案（支持 {"{{node_id.field}}"}）</Label>
+        <Textarea
+          rows={4}
+          placeholder="例如：请确认是否发布 {{start_1.topic}}？"
+          value={cfg.prompt ?? ""}
+          onChange={(e) => onChange({ prompt: e.target.value })}
+        />
+      </div>
     </div>
   );
 }

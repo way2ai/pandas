@@ -6,7 +6,7 @@ import { useWorkflowRunStore } from "@/stores/workflowRunStore";
 import type { WorkflowNodeType } from "@/types/workflow";
 import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowLeft, CheckCircle, History, LayoutGrid, Play, Save } from "lucide-react";
+import { ArrowLeft, CheckCircle, History, LayoutGrid, Play, Rocket, Save } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { workflowNodeTypes } from "./nodes/WorkflowNodes";
@@ -18,6 +18,7 @@ const PALETTE: { type: WorkflowNodeType; label: string }[] = [
   { type: "llm", label: "大模型 LLM" },
   { type: "condition", label: "条件分支" },
   { type: "http", label: "HTTP 请求" },
+  { type: "human", label: "人工审批" },
   { type: "end", label: "结束" },
 ];
 
@@ -94,6 +95,22 @@ export default function WorkflowEditorPage() {
     setNotice(res.valid ? "校验通过！" : `发现 ${res.errors.length} 处问题`);
   };
 
+  // 先保存草稿再冻结发布不可变版本（v1, v2, ...）
+  const handlePublish = async () => {
+    if (!id) return;
+    setSaving(true);
+    try {
+      await workflowApi.updateWorkflow(id, { draft_graph: toDSL() });
+      markSaved();
+      const ver = await workflowApi.publishWorkflow(id);
+      setNotice(`发布成功：v${ver.version}`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "发布失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="flex h-[calc(100vh-120px)] flex-col">
       {/* 顶部工具栏 */}
@@ -123,6 +140,10 @@ export default function WorkflowEditorPage() {
           <Button size="sm" disabled={saving} onClick={() => void handleSave()}>
             <Save className="mr-1 h-4 w-4" />
             {saving ? "保存中..." : "保存"}
+          </Button>
+          <Button variant="outline" size="sm" disabled={saving} onClick={() => void handlePublish()}>
+            <Rocket className="mr-1 h-4 w-4" />
+            发布
           </Button>
           <Button
             variant={showDebug ? "default" : "secondary"}

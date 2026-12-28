@@ -2,11 +2,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { streamRunWorkflow, workflowApi } from "@/services/workflowApi";
+import {
+  streamResumeWorkflow,
+  streamRetryWorkflow,
+  streamRunWorkflow,
+  workflowApi,
+} from "@/services/workflowApi";
 import { useWorkflowEditorStore } from "@/stores/workflowEditorStore";
 import { useWorkflowRunStore } from "@/stores/workflowRunStore";
 import type { StartNodeConfig } from "@/types/workflow";
-import { Play, Square, X } from "lucide-react";
+import { Play, RotateCcw, Square, X } from "lucide-react";
 import { useRef, useState } from "react";
 
 interface DebugRunPanelProps {
@@ -16,9 +21,11 @@ interface DebugRunPanelProps {
 export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
   const { workflowId, nodes, toDSL, setValidationErrors } = useWorkflowEditorStore();
   const {
+    runId,
     status,
     nodeStates,
     llmStreams,
+    pendingInterrupt,
     finalOutputs,
     totalSteps,
     totalTokensIn,
@@ -26,6 +33,7 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
     durationMs,
     error,
     startRun,
+    resumeRun,
     reset,
     handleSSEEvent,
   } = useWorkflowRunStore();
@@ -38,6 +46,7 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
 
   // 保存用户填写的调试入参（全部先按字符串收集，运行时按变量类型转换）
   const [rawInputs, setRawInputs] = useState<Record<string, string>>({});
+  const [approvalComment, setApprovalComment] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   // useRef 保存当前 SSE 请求的取消控制器，不触发重渲染
   const abortRef = useRef<AbortController | null>(null);
@@ -96,10 +105,77 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
     }
   };
 
-  // 点击“停止运行”：立刻掐断 SSE，并重置运行态让按钮恢复为“开始运行”
+  // 点击“停止运行”：立刻掐断 SSE，并调用后端 /cancel 释放并发槽位与重置状态
   const handleStop = () => {
     abortRef.current?.abort();
+    if (workflowId && runId) {
+      void workflowApi.cancelRun(workflowId, runId).catch(() => {});
+    }
     reset();
+  };
+
+  // 从失败节点断点续跑（不重复执行上游已成功节点）
+  const handleRetry = async () => {
+    if (!workflowId || !runId) return;
+    setLocalError(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    resumeRun();
+
+    try {
+      await streamRetryWorkflow(
+        workflowId,
+        runId,
+        toDSL() as unknown as Record<string, unknown>,
+        handleSSEEvent,
+        controller.signal,
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      const msg = err instanceof Error ? err.message : "断点重试失败";
+      setLocalError(msg);
+      handleSSEEvent({
+        event: "run_failed",
+        data: { run_id: runId, error: msg, failed_node_id: null },
+      });
+    } finally {
+      abortRef.current = null;
+    }
+  };
+
+  // 提交人工审批决策（同意 / 拒绝），从 PostgreSQL Checkpointer 断点恢复执行
+  const handleResume = async (approved: boolean) => {
+    if (!workflowId || !runId) return;
+    setLocalError(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    resumeRun();
+
+    try {
+      await streamResumeWorkflow(
+        workflowId,
+        runId,
+        {
+          approved,
+          comment: approvalComment.trim(),
+          form_data: {},
+          draft_graph: toDSL() as unknown as Record<string, unknown>,
+        },
+        handleSSEEvent,
+        controller.signal,
+      );
+      setApprovalComment("");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      const msg = err instanceof Error ? err.message : "恢复执行失败";
+      setLocalError(msg);
+      handleSSEEvent({
+        event: "run_failed",
+        data: { run_id: runId, error: msg, failed_node_id: null },
+      });
+    } finally {
+      abortRef.current = null;
+    }
   };
 
   return (
@@ -150,10 +226,51 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
           )}
         </div>
 
-        {/* 2. 错误提示 */}
+        {/* 2. 错误提示 + 断点重试按钮 */}
         {(localError || error) && (
-          <div className="rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
-            {localError || error}
+          <div className="space-y-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
+            <div>{localError || error}</div>
+            {status === "failed" && runId && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 w-full border-red-300 bg-white text-red-700 hover:bg-red-100"
+                onClick={() => void handleRetry()}
+              >
+                <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                从失败节点断点重试
+              </Button>
+            )}
+          </div>
+        )}
+
+        {/* 2.5 人工介入审批卡片（收到 human_interrupt 事件时弹出） */}
+        {status === "waiting_human" && pendingInterrupt && (
+          <div className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50/70 p-3">
+            <div className="text-sm font-semibold text-amber-900">
+              {pendingInterrupt.title || "等待人工审批"}
+            </div>
+            <div className="whitespace-pre-wrap text-xs text-amber-800">
+              {pendingInterrupt.prompt}
+            </div>
+            <Input
+              placeholder="填写审批备注（可选）"
+              value={approvalComment}
+              onChange={(e) => setApprovalComment(e.target.value)}
+            />
+            <div className="flex gap-2">
+              <Button size="sm" className="flex-1" onClick={() => void handleResume(true)}>
+                同意并继续
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                className="flex-1"
+                onClick={() => void handleResume(false)}
+              >
+                拒绝并继续
+              </Button>
+            </div>
           </div>
         )}
 

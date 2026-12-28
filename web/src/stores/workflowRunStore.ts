@@ -3,7 +3,15 @@
 import type { WorkflowSSEEvent } from "@/types/workflow";
 import { create } from "zustand";
 
-export type NodeRunStatus = "idle" | "running" | "succeeded" | "failed";
+export type NodeRunStatus = "idle" | "running" | "waiting_human" | "succeeded" | "failed";
+
+export interface HumanInterruptInfo {
+  run_id: string;
+  node_id: string;
+  title: string;
+  prompt: string;
+  form_fields?: { name: string; label: string; type: string; required: boolean }[];
+}
 
 export interface NodeRunState {
   status: NodeRunStatus;
@@ -19,9 +27,10 @@ export interface LlmStreamBuffer {
 
 interface WorkflowRunState {
   runId: string | null;
-  status: "idle" | "running" | "succeeded" | "failed";
+  status: "idle" | "running" | "waiting_human" | "succeeded" | "failed";
   nodeStates: Record<string, NodeRunState>;
   llmStreams: Record<string, LlmStreamBuffer>;
+  pendingInterrupt: HumanInterruptInfo | null;
   finalOutputs: Record<string, unknown> | null;
   totalSteps: number;
   totalTokensIn: number;
@@ -31,6 +40,7 @@ interface WorkflowRunState {
 
   reset: () => void;
   startRun: () => void;
+  resumeRun: () => void;
   handleSSEEvent: (evt: WorkflowSSEEvent) => void;
 }
 
@@ -39,6 +49,7 @@ export const useWorkflowRunStore = create<WorkflowRunState>((set) => ({
   status: "idle",
   nodeStates: {},
   llmStreams: {},
+  pendingInterrupt: null,
   finalOutputs: null,
   totalSteps: 0,
   totalTokensIn: 0,
@@ -52,6 +63,7 @@ export const useWorkflowRunStore = create<WorkflowRunState>((set) => ({
       status: "idle",
       nodeStates: {},
       llmStreams: {},
+      pendingInterrupt: null,
       finalOutputs: null,
       totalSteps: 0,
       totalTokensIn: 0,
@@ -66,7 +78,16 @@ export const useWorkflowRunStore = create<WorkflowRunState>((set) => ({
       status: "running",
       nodeStates: {},
       llmStreams: {},
+      pendingInterrupt: null,
       finalOutputs: null,
+      error: null,
+    }),
+
+  // 审批恢复时保留上游已完成节点状态，仅清空挂起上下文并切回 running
+  resumeRun: () =>
+    set({
+      status: "running",
+      pendingInterrupt: null,
       error: null,
     }),
 
@@ -126,6 +147,17 @@ export const useWorkflowRunStore = create<WorkflowRunState>((set) => ({
 
         case "run_failed":
           return { status: "failed", error: evt.data.error };
+
+        case "human_interrupt":
+          return {
+            runId: evt.data.run_id,
+            status: "waiting_human",
+            pendingInterrupt: evt.data,
+            nodeStates: {
+              ...state.nodeStates,
+              [evt.data.node_id]: { status: "waiting_human" },
+            },
+          };
 
         case "ping":
           return state;

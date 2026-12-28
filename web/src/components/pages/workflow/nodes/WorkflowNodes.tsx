@@ -1,7 +1,7 @@
 import type { FlowNode } from "@/stores/workflowEditorStore";
 import type { ConditionNodeConfig } from "@/types/workflow";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Bot, Flag, GitBranch, Globe, Play } from "lucide-react";
+import { Bot, Flag, GitBranch, Globe, Play, UserCheck } from "lucide-react";
 import { BaseNodeCard } from "./BaseNodeCard";
 
 // 1. 开始节点：只有右侧 source 出口，没有左侧 target 入口
@@ -84,7 +84,23 @@ export function HttpNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
     </BaseNodeCard>
   );
 }
-// 5. EndNodeCard：只有左侧 target 入口（无右侧出口），图标 <Flag />，配色 "bg-rose-500"
+// 5. 人工审批节点：左侧 target + 右侧 source，挂起等待审批时变黄
+export function HumanNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
+  return (
+    <BaseNodeCard
+      nodeId={id}
+      title={data.label || "人工审批"}
+      accentClass="bg-purple-500"
+      icon={<UserCheck className="h-3.5 w-3.5" />}
+      selected={selected}
+    >
+      <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-purple-500" />
+      <Handle type="source" position={Position.Right} className="!h-3 !w-3 !bg-purple-500" />
+    </BaseNodeCard>
+  );
+}
+
+// 6. EndNodeCard：只有左侧 target 入口（无右侧出口），图标 <Flag />，配色 "bg-rose-500"
 export function EndNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   return (
     <BaseNodeCard
@@ -105,5 +121,6 @@ export const workflowNodeTypes = {
   llm: LlmNodeCard,
   condition: ConditionNodeCard,
   http: HttpNodeCard,
+  human: HumanNodeCard,
   end: EndNodeCard,
 };

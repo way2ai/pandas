@@ -2,6 +2,7 @@ from .base_node import BaseNode, NodeContext
 from .condition_node import ConditionNode, ConditionNodeConfig
 from .end_node import EndNode, EndNodeConfig
 from .http_node import HttpNode, HttpNodeConfig
+from .human_node import HumanNode, HumanNodeConfig
 from .llm_node import LlmNode, LlmNodeConfig
 from .start_node import StartNode, StartNodeConfig
 
@@ -11,6 +12,7 @@ __all__ = [
     "ConditionNodeConfig",
     "EndNodeConfig",
     "HttpNodeConfig",
+    "HumanNodeConfig",
     "LlmNodeConfig",
     "NodeContext",
     "StartNodeConfig",
@@ -22,5 +24,6 @@ NODE_REGISTRY: dict[str, type[BaseNode]] = {
     "llm": LlmNode,
     "condition": ConditionNode,
     "http": HttpNode,
+    "human": HumanNode,
     "end": EndNode,
 }

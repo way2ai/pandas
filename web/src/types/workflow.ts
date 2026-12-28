@@ -1,6 +1,6 @@
 // 字面量联合类型
 //（等价于 Python 的 Literal["start", "llm", ...]）
-export type WorkflowNodeType = "start" | "end" | "llm" | "condition" | "http";
+export type WorkflowNodeType = "start" | "end" | "llm" | "condition" | "http" | "human";
 
 export interface NodePosition {
   x: number;
@@ -115,6 +115,16 @@ export type WorkflowSSEEvent =
       };
     }
   | { event: "run_failed"; data: { run_id: string; error: string; failed_node_id: string | null } }
+  | {
+      event: "human_interrupt";
+      data: {
+        run_id: string;
+        node_id: string;
+        title: string;
+        prompt: string;
+        form_fields?: { name: string; label: string; type: string; required: boolean }[];
+      };
+    }
   | { event: "ping"; data: { ts: number } };
 
 export interface StartVariable {
@@ -179,6 +189,19 @@ export interface HttpNodeConfig {
 
 export interface EndNodeConfig {
   out_text: string;
+}
+
+export interface HumanNodeConfig {
+  title: string;
+  prompt: string;
+  form_fields: { name: string; label: string; type: "string" | "number" | "boolean"; required: boolean }[];
+}
+
+export interface WorkflowResumeRequest {
+  approved: boolean;
+  comment?: string;
+  form_data?: Record<string, unknown>;
+  draft_graph?: Record<string, unknown> | null;
 }
 
 export interface WorkflowRunRequest {

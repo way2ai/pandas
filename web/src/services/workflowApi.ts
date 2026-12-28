@@ -4,6 +4,7 @@ import type {
   GraphDSL,
   WorkflowDetail,
   WorkflowListResult,
+  WorkflowResumeRequest,
   WorkflowRunListResult,
   WorkflowRunRequest,
   WorkflowSSEEvent,
@@ -20,9 +21,9 @@ import type {
  *   onEvent: 每解析出一帧完整 SSE 事件时的回调函数
  *   signal: 可选 AbortSignal，用户点击“停止运行”时立刻断开连接并触发后端取消任务
  */
-export async function streamRunWorkflow(
-  workflowId: string,
-  body: WorkflowRunRequest,
+async function _postSSE(
+  url: string,
+  body: unknown,
   onEvent: (evt: WorkflowSSEEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -31,11 +32,10 @@ export async function streamRunWorkflow(
     "Content-Type": "application/json",
     Accept: "text/event-stream",
   };
-  // 1. 复用 authStore 里的鉴权头（与 request.ts 保持完全一致）
   if (token) headers["X-Way2ai-Authorization"] = `Bearer ${token}`;
   if (currentWorkspaceId) headers["X-Way2ai-Workspace-Id"] = currentWorkspaceId;
 
-  const response = await fetch(`/api/workflows/${workflowId}/run`, {
+  const response = await fetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
@@ -46,29 +46,22 @@ export async function streamRunWorkflow(
     throw new Error(`工作流启动失败（HTTP ${response.status}）`);
   }
 
-  // 关键！后端 BusinessError 返回的是 HTTP 200 + application/json（而非 text/event-stream）
-  // 如果不检查 Content-Type，JSON 报错体会被当成空 SSE 流静默吞掉！
+  // 后端 BusinessError 返回 HTTP 200 + application/json，必须拦截抛出业务提示
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
     const errJson = (await response.json()) as { code?: number; message?: string };
-    throw new Error(errJson.message || "工作流启动失败");
+    throw new Error(errJson.message || "工作流请求失败");
   }
 
-  // 2. 获取底层字节流读取器 + UTF-8 解码器
-  //（stream: true 防止中文多字节字符被截断乱码！）
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8");
-
-  // 网络分包不一定正好按事件边界到达，所以用 buffer 暂存未收完的半帧文本
   let buffer = "";
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
 
     buffer += decoder.decode(value, { stream: true });
-    // SSE 协议规定：每帧事件以双换行 "\n\n" 结束
     const frames = buffer.split("\n\n");
-    // pop() 取出最后一段（可能是不完整的半帧），留到下次循环拼接
     buffer = frames.pop() ?? "";
 
     for (const frame of frames) {
@@ -83,6 +76,42 @@ export async function streamRunWorkflow(
       }
     }
   }
+}
+
+export async function streamRunWorkflow(
+  workflowId: string,
+  body: WorkflowRunRequest,
+  onEvent: (evt: WorkflowSSEEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return _postSSE(`/api/workflows/${workflowId}/run`, body, onEvent, signal);
+}
+
+/** 提交人工审批决策，从断点恢复工作流执行并继续消费 SSE */
+export async function streamResumeWorkflow(
+  workflowId: string,
+  runId: string,
+  body: WorkflowResumeRequest,
+  onEvent: (evt: WorkflowSSEEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return _postSSE(`/api/workflows/${workflowId}/runs/${runId}/resume`, body, onEvent, signal);
+}
+
+/** 从失败节点断点续跑（复用同一 thread_id，不重复跑上游已成功节点） */
+export async function streamRetryWorkflow(
+  workflowId: string,
+  runId: string,
+  draftGraph: Record<string, unknown> | null,
+  onEvent: (evt: WorkflowSSEEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return _postSSE(
+    `/api/workflows/${workflowId}/runs/${runId}/retry`,
+    { draft_graph: draftGraph },
+    onEvent,
+    signal,
+  );
 }
 
 export const workflowApi = {
@@ -117,4 +146,13 @@ export const workflowApi = {
   // 按需拉取单次运行的节点明细轨迹 JSON
   getRunTrace: (workflowId: string, runId: string) =>
     http.get<WorkflowTraceResult>(`/workflows/${workflowId}/runs/${runId}/trace`),
+  // 取消运行中/挂起中的工作流实例
+  cancelRun: (workflowId: string, runId: string) =>
+    http.post<null>(`/workflows/${workflowId}/runs/${runId}/cancel`),
+  // 发布不可变版本快照（v1, v2, ...）
+  publishWorkflow: (workflowId: string, changelog?: string) =>
+    http.post<{ id: string; version: number; created_at: string }>(
+      `/workflows/${workflowId}/publish`,
+      changelog ? { changelog } : undefined,
+    ),
 };

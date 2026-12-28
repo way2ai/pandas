@@ -15,6 +15,7 @@ from .nodes import (
     ConditionNodeConfig,
     EndNodeConfig,
     HttpNodeConfig,
+    HumanNodeConfig,
     LlmNodeConfig,
     StartNodeConfig,
 )
@@ -38,8 +39,8 @@ class GraphNode(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
     # 例如：提取用户意图llm
     label: str = Field(default="", max_length=100)
-    # 节点类型
-    type: Literal["start", "llm", "condition", "http", "end"]
+    # 节点类型（Phase 1 核心 5 节点 + Phase 2 人工介入 human 节点）
+    type: Literal["start", "llm", "condition", "http", "human", "end"]
     # 坐标
     position: NodePosition
     # 不同类型节点私有数据
@@ -94,6 +95,7 @@ NODE_CONFIG_SCHEMAS: dict[str, type[BaseModel]] = {
     "condition": ConditionNodeConfig,
     "llm": LlmNodeConfig,
     "http": HttpNodeConfig,
+    "human": HumanNodeConfig,
     "end": EndNodeConfig,
 }
 

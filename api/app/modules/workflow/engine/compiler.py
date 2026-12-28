@@ -4,7 +4,8 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-# LangGraph 核心图构造器与起止哨兵常量 START / END
+# LangGraph 核心图构造器、起止哨兵与人工中断异常
+from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 
 from app.modules.workflow.engine.nodes import NODE_REGISTRY, BaseNode, NodeContext
@@ -71,6 +72,9 @@ def _make_node_runner(
                             node_instance.execute(state, ctx), timeout=timeout_sec
                         )
                         break
+                    except GraphInterrupt:
+                        # 人工介入挂起是正常流程中断，绝不重试也绝不推 node_failed，直接原样向上抛出给 LangGraph 存断点！
+                        raise
                     except Exception as exc:
                         last_exc = exc
                         if attempt < max_retries:
@@ -78,6 +82,8 @@ def _make_node_runner(
                             await asyncio.sleep(0.5 * (2**attempt))
                         else:
                             raise last_exc
+        except GraphInterrupt:
+            raise
         except Exception as exc:
             # 节点失败时先推 node_failed 事件，再原样 raise 让 LangGraph 中止流程
             if on_event is not None:
@@ -141,6 +147,7 @@ def compile_graph(
     dsl: GraphDSL,
     ctx: NodeContext,
     on_event: EventCallback | None = None,
+    checkpointer: Any = None,
 ):
     """
     将校验通过的 GraphDSL 动态编译为可执行的 LangGraph 编译图。
@@ -205,5 +212,5 @@ def compile_graph(
         for edge in out_edges:
             builder.add_edge(node.id, edge.target)
 
-    # 5. 编译并返回可执行图
-    return builder.compile()
+    # 5. 编译并返回可执行图（传入 checkpointer 后，每走一步都会按 thread_id 自动持久化快照）
+    return builder.compile(checkpointer=checkpointer)

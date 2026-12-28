@@ -3,7 +3,7 @@
 // 校验报错红框”抽成一个统一外壳（DRY 原则）
 import { useWorkflowEditorStore } from "@/stores/workflowEditorStore";
 import { useWorkflowRunStore } from "@/stores/workflowRunStore";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
 interface BaseNodeCardProps {
@@ -34,6 +34,8 @@ export function BaseNodeCard({
   let borderClass = "border-border";
   if (runState?.status === "failed" || hasValidationError) {
     borderClass = "border-red-500 ring-2 ring-red-200";
+  } else if (runState?.status === "waiting_human") {
+    borderClass = "border-amber-500 ring-2 ring-amber-200";
   } else if (runState?.status === "running") {
     borderClass = "border-blue-500 ring-2 ring-blue-200";
   } else if (runState?.status === "succeeded") {
@@ -56,6 +58,12 @@ export function BaseNodeCard({
         </div>
 
         {/* 运行态指示器（Step 8 接通 SSE 后会自动点亮！） */}
+        {runState?.status === "waiting_human" && (
+          <span className="flex items-center gap-1 text-xs text-amber-600">
+            <Clock className="h-3.5 w-3.5" />
+            待审批
+          </span>
+        )}
         {runState?.status === "running" && (
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-500" />
         )}

@@ -82,6 +82,15 @@ function defaultConfigFor(type: WorkflowNodeType): {
           timeout_sec: 30,
         },
       };
+    case "human":
+      return {
+        label: "人工审批",
+        config: {
+          title: "人工审批",
+          prompt: "请确认是否继续执行？",
+          form_fields: [],
+        },
+      };
     case "end":
       return { label: "结束", config: { out_text: "" } };
   }

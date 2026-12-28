@@ -12,10 +12,18 @@ from app.extensions.database import get_db
 from app.models.base import generate_uuid7
 from app.modules.workflow import service
 from app.modules.workflow.engine.limiter import workflow_limiter
-from app.modules.workflow.engine.runner import create_run_record, execute_workflow_run
+from app.modules.workflow.engine.runner import (
+    cancel_active_task,
+    create_run_record,
+    execute_workflow_run,
+    register_active_task,
+)
 from app.modules.workflow.engine.sse import SSEStream
 from app.modules.workflow.schemas import (
     WorkflowCreateRequest,
+    WorkflowPublishRequest,
+    WorkflowResumeRequest,
+    WorkflowRetryRequest,
     WorkflowRunRequest,
     WorkflowUpdateRequest,
     WorkflowValidateRequest,
@@ -208,7 +216,7 @@ async def run_workflow(
 ):
     """触发工作流执行，返回串行 SSE 事件流"""
     # 1. 用路由短连接先校验空间归属与 DSL（失败直接返回 JSON 400/404，不开启 SSE）
-    dsl = await service.prepare_workflow_run(
+    dsl, version_id = await service.prepare_workflow_run(
         workspace_id=ctx.workspace_id, workflow_id=workflow_id, body=body
     )
 
@@ -228,6 +236,7 @@ async def run_workflow(
             run_id=run_id,
             workspace_id=ctx.workspace_id,
             workflow_id=workflow_id,
+            version_id=version_id,
             inputs=body.inputs,
             trigger_type=body.mode,
             end_user_id=str(ctx.user.id),
@@ -239,7 +248,7 @@ async def run_workflow(
         )
         raise
 
-    # 3. 创建串行 SSE 队列，并拉起后台协程执行 LangGraph（不阻塞当前路由返回）
+    # 4. 创建串行 SSE 队列，并拉起后台协程执行 LangGraph（注册到活跃任务表供 /cancel 取消）
     sse = SSEStream()
     task = asyncio.create_task(
         execute_workflow_run(
@@ -251,6 +260,7 @@ async def run_workflow(
             sse=sse,
         )
     )
+    register_active_task(run_id, task)
 
     # 4. 包装 SSE 生成器：debug 模式下若前端断开连接，立刻取消后台任务释放资源
     async def event_generator():
@@ -270,3 +280,155 @@ async def run_workflow(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/{workflow_id}/runs/{run_id}/resume")
+async def resume_workflow_run(
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: WorkflowResumeRequest,
+    request: Request,
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+):
+    """提交人工审批决策，从 PostgreSQL Checkpointer 断点恢复执行，返回串行 SSE 事件流"""
+    # 1. 校验权限、waiting_human 状态与 24h 过期限制
+    dsl = await service.prepare_workflow_resume(
+        workspace_id=ctx.workspace_id,
+        workflow_id=workflow_id,
+        run_id=run_id,
+        draft_graph=body.draft_graph,
+    )
+
+    # 2. 重新申请单工作流并发槽位（挂起时已释放，恢复时重新占位）
+    acquired = await workflow_limiter.acquire(
+        str(ctx.workspace_id), str(workflow_id), str(run_id)
+    )
+    if not acquired:
+        raise BusinessError(
+            "该工作流并发已达上限（最多同时运行 3 个），请稍后重试", code=429
+        )
+
+    # 3. 传入 Command(resume=...) 恢复后台执行
+    sse = SSEStream()
+    task = asyncio.create_task(
+        execute_workflow_run(
+            run_id=run_id,
+            workspace_id=ctx.workspace_id,
+            workflow_id=workflow_id,
+            dsl=dsl,
+            inputs={},
+            sse=sse,
+            resume_value={
+                "approved": body.approved,
+                "comment": body.comment,
+                "form_data": body.form_data,
+            },
+        )
+    )
+
+    async def event_generator():
+        try:
+            async for chunk in sse.stream():
+                if await request.is_disconnected():
+                    task.cancel()
+                    break
+                yield chunk
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/{workflow_id}/runs/{run_id}/retry")
+async def retry_workflow_run(
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+    request: Request,
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+    body: WorkflowRetryRequest | None = None,
+):
+    """从失败节点断点续跑（复用同一 thread_id，不重复执行已成功的上游节点），返回 SSE"""
+    dsl = await service.prepare_workflow_retry(
+        workspace_id=ctx.workspace_id,
+        workflow_id=workflow_id,
+        run_id=run_id,
+        draft_graph=body.draft_graph if body else None,
+    )
+
+    acquired = await workflow_limiter.acquire(
+        str(ctx.workspace_id), str(workflow_id), str(run_id)
+    )
+    if not acquired:
+        raise BusinessError(
+            "该工作流并发已达上限（最多同时运行 3 个），请稍后重试", code=429
+        )
+
+    sse = SSEStream()
+    task = asyncio.create_task(
+        execute_workflow_run(
+            run_id=run_id,
+            workspace_id=ctx.workspace_id,
+            workflow_id=workflow_id,
+            dsl=dsl,
+            inputs={},
+            sse=sse,
+            is_retry=True,
+        )
+    )
+    register_active_task(run_id, task)
+
+    async def event_generator():
+        try:
+            async for chunk in sse.stream():
+                if await request.is_disconnected():
+                    task.cancel()
+                    break
+                yield chunk
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/{workflow_id}/runs/{run_id}/cancel")
+async def cancel_workflow_run(
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+):
+    """取消正在运行或挂起中的工作流实例，并释放并发槽位"""
+    await service.cancel_workflow_run(
+        db, workspace_id=ctx.workspace_id, workflow_id=workflow_id, run_id=run_id
+    )
+    cancel_active_task(run_id)
+    await workflow_limiter.release(str(ctx.workspace_id), str(workflow_id), str(run_id))
+    return ok(None, message="已取消运行")
+
+
+@router.post("/{workflow_id}/publish")
+async def publish_workflow(
+    workflow_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+    body: WorkflowPublishRequest | None = None,
+):
+    """校验当前草稿并冻结发布为不可变版本（v1, v2, ...）"""
+    result = await service.publish_workflow(
+        db,
+        workspace_id=ctx.workspace_id,
+        workflow_id=workflow_id,
+        user_id=ctx.user.id,
+        body=body,
+    )
+    return ok(result.model_dump(mode="json"))

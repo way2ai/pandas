@@ -25,8 +25,10 @@ import time
 import uuid
 from typing import Any
 
+from langgraph.types import Command
 from sqlalchemy import update
 
+from app.extensions.checkpointer import get_checkpointer
 from app.extensions.database import AsyncSessionLocal
 from app.extensions.storage import trace_storage
 from app.models.base import generate_uuid7
@@ -41,6 +43,25 @@ from app.modules.workflow.engine.validator import GraphDSL
 SENSITIVE_KEYS = {"authorization", "cookie", "set-cookie", "x-api-key", "api-key"}
 # 异常信息最大落库长度（4KB，防超长堆栈撑爆数据库字段）
 MAX_ERROR_LEN = 4000
+
+# 进程内活跃运行任务注册表：供 POST /runs/{run_id}/cancel 精准取消正在运行的协程
+_active_tasks: dict[str, asyncio.Task[Any]] = {}
+
+
+def register_active_task(run_id: uuid.UUID, task: asyncio.Task[Any]) -> None:
+    """注册后台运行任务，并在任务完成时自动清理引用防内存泄露"""
+    key = str(run_id)
+    _active_tasks[key] = task
+    task.add_done_callback(lambda _t: _active_tasks.pop(key, None))
+
+
+def cancel_active_task(run_id: uuid.UUID) -> bool:
+    """尝试取消正在运行中的后台协程；找到并触发取消返回 True，否则 False"""
+    task = _active_tasks.get(str(run_id))
+    if task is not None and not task.done():
+        task.cancel()
+        return True
+    return False
 
 
 def _mask_sensitive(obj: Any) -> Any:
@@ -61,6 +82,7 @@ async def create_run_record(
     workflow_id: uuid.UUID,
     inputs: dict[str, Any],
     run_id: uuid.UUID | None = None,
+    version_id: uuid.UUID | None = None,
     trigger_type: str = "debug",
     end_user_id: str | None = None,
     session_id: str | None = None,
@@ -77,6 +99,7 @@ async def create_run_record(
             id=run_id,
             workspace_id=workspace_id,
             workflow_id=workflow_id,
+            version_id=version_id,
             trigger_type=trigger_type,
             end_user_id=end_user_id,
             session_id=session_id,
@@ -93,15 +116,17 @@ async def _finish_run_record(
     *,
     status: str,
     outputs: dict[str, Any] | None = None,
+    interrupt_payload: dict[str, Any] | None = None,
     error_message: str | None = None,
     trace_object_key: str | None = None,
     total_steps: int = 0,
     total_tokens_in: int = 0,
     total_tokens_out: int = 0,
     duration_ms: int = 0,
+    set_finished_at: bool = True,
 ) -> None:
     """
-    独立短事务 2：工作流到达终态（succeeded / failed / cancelled）时回写汇总指标。
+    独立短事务 2：工作流到达终态（succeeded / failed / cancelled）或挂起态（waiting_human）时回写状态。
     """
     async with AsyncSessionLocal() as db:
         # update(WorkflowRun).where(...).values(...) 直接发单条 UPDATE SQL，无需先 SELECT
@@ -111,13 +136,16 @@ async def _finish_run_record(
             .values(
                 status=status,
                 outputs=outputs,
+                interrupt_payload=interrupt_payload,
                 error_message=error_message[:MAX_ERROR_LEN] if error_message else None,
                 trace_object_key=trace_object_key,
                 total_steps=total_steps,
                 total_tokens_in=total_tokens_in,
                 total_tokens_out=total_tokens_out,
                 duration_ms=duration_ms,
-                finished_at=datetime.datetime.now(datetime.UTC),
+                finished_at=datetime.datetime.now(datetime.UTC)
+                if set_finished_at
+                else None,
             )
         )
         await db.execute(stmt)
@@ -132,6 +160,8 @@ async def execute_workflow_run(
     dsl: GraphDSL,
     inputs: dict[str, Any],
     sse: SSEStream,
+    resume_value: dict[str, Any] | None = None,
+    is_retry: bool = False,
 ) -> None:
     # 局部变量
     ## 运行id
@@ -187,14 +217,57 @@ async def execute_workflow_run(
         # 6 步：compile_graph  -> ainvoke -> save_json
         # -> _finish_run_record -> emit run_finished）
 
-        # 1. 构造运行上下文并动态编译 LangGraph
+        # 1. 构造运行上下文并动态编译 LangGraph（挂载全局 PG Checkpointer）
         ctx = NodeContext(run_id=run_id_str, on_llm_chunk=on_llm_chunk)
-        graph = compile_graph(dsl, ctx, on_event=on_event)
-
-        # 2. 执行整张工作流图
-        final_state = await graph.ainvoke(
-            {"inputs": inputs, "node_outputs": {}, "step_count": 0, "final_output": {}}
+        graph = compile_graph(
+            dsl, ctx, on_event=on_event, checkpointer=get_checkpointer()
         )
+
+        # 2. 执行整张工作流图：
+        #    - 人工审批恢复：传 Command(resume=...)
+        #    - 失败断点重试：传 None（LangGraph 自动从该 thread_id 最新快照继续跑，不重跑已成功上游！）
+        #    - 首次运行：传初始 WorkflowState
+        if resume_value is not None:
+            graph_input: Any = Command(resume=resume_value)
+        elif is_retry:
+            graph_input = None
+        else:
+            graph_input = {
+                "inputs": inputs,
+                "node_outputs": {},
+                "step_count": 0,
+                "final_output": {},
+            }
+        final_state = await graph.ainvoke(
+            graph_input,
+            config={"configurable": {"thread_id": run_id_str}},
+        )
+
+        # 2.5 检查是否因人工介入节点 interrupt() 而挂起：
+        # 挂起时保存快照与 waiting_human 状态、推送 human_interrupt，随后 finally 立刻释放并发槽位！
+        interrupts = final_state.get("__interrupt__")
+        if interrupts:
+            raw_val = getattr(interrupts[0], "value", interrupts[0])
+            payload = raw_val if isinstance(raw_val, dict) else {"prompt": str(raw_val)}
+            duration_ms = int((time.perf_counter() - t0) * 1000)
+            await asyncio.to_thread(
+                trace_storage.save_json,
+                trace_key,
+                _mask_sensitive({"run_id": run_id_str, "events": trace_events}),
+            )
+            await _finish_run_record(
+                run_id,
+                status="waiting_human",
+                interrupt_payload=payload,
+                trace_object_key=trace_key,
+                total_steps=final_state.get("step_count", 0),
+                total_tokens_in=stats["tokens_in"],
+                total_tokens_out=stats["tokens_out"],
+                duration_ms=duration_ms,
+                set_finished_at=False,
+            )
+            await sse.emit("human_interrupt", {"run_id": run_id_str, **payload})
+            return
 
         # 3. 汇总耗时与最终输出（如果没有 end 节点导致 final_output 为空，则兜底返回 node_outputs）
         duration_ms = int((time.perf_counter() - t0) * 1000)

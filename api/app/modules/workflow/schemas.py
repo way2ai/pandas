@@ -98,3 +98,38 @@ class WorkflowRunListResult(BaseModel):
     # 下一页游标（格式："ISO时间|UUID"），没有下一页时为 None
     next_cursor: str | None = None
     has_more: bool = False
+
+
+class WorkflowResumeRequest(BaseModel):
+    """人工介入审批恢复请求体（POST /workflows/{id}/runs/{run_id}/resume）"""
+
+    approved: bool = True
+    comment: str = Field(default="", max_length=2000)
+    form_data: dict[str, Any] = Field(default_factory=dict)
+    # 调试模式下可选传入当前画布草稿（未传则默认使用库中草稿）
+    draft_graph: dict[str, Any] | None = None
+
+
+class WorkflowRetryRequest(BaseModel):
+    """从失败节点断点续跑请求体（POST /workflows/{id}/runs/{run_id}/retry）"""
+
+    draft_graph: dict[str, Any] | None = None
+
+
+class WorkflowPublishRequest(BaseModel):
+    """发布不可变版本请求体（POST /workflows/{id}/publish）"""
+
+    changelog: str | None = Field(default=None, max_length=1000)
+
+
+class WorkflowVersionInfo(BaseModel):
+    """发布版本响应模型"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workflow_id: uuid.UUID
+    version: int
+    changelog: str | None
+    created_by: uuid.UUID
+    created_at: datetime.datetime

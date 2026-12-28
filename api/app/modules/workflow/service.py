@@ -20,7 +20,8 @@ from sqlalchemy.orm import (
 from app.core.response import BusinessError
 from app.extensions.database import AsyncSessionLocal
 from app.extensions.storage import trace_storage
-from app.models.workflow import Workflow, WorkflowRun
+from app.models.base import generate_uuid7
+from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
 from app.modules.workflow.engine.validator import (
     GraphDSL,
     WorkflowValidateResult,
@@ -35,7 +36,13 @@ from app.modules.workflow.schemas import (
     WorkflowValidateRequest,
 )
 
-from .schemas import WorkflowRunListItem, WorkflowRunListResult, WorkflowRunRequest
+from .schemas import (
+    WorkflowPublishRequest,
+    WorkflowRunListItem,
+    WorkflowRunListResult,
+    WorkflowRunRequest,
+    WorkflowVersionInfo,
+)
 
 # 业务常量提取到模块顶部，避免代码里到处写魔法数字 5
 MAX_WORKFLOWS_PER_WORKSPACE = 5
@@ -274,16 +281,35 @@ async def prepare_workflow_run(
     workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     body: WorkflowRunRequest,
-) -> GraphDSL:
+) -> tuple[GraphDSL, uuid.UUID | None]:
     """
-    运行前置校验：防越权查出工作流 -> 静态校验 DSL -> 返回可编译的 GraphDSL。
+    运行前置校验：防越权查出工作流 -> 按 mode 取草稿或冻结发布快照 -> 静态校验 DSL -> 返回 (GraphDSL, version_id)。
     校验不通过直接抛 BusinessError(400)，不会创建无效的运行记录。
     """
     async with AsyncSessionLocal() as db:
         wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
-        target_graph = (
-            body.draft_graph if body.draft_graph is not None else wf.draft_graph
-        )
+        version_id: uuid.UUID | None = None
+
+        if body.mode == "published":
+            if wf.published_version_id is None:
+                raise BusinessError("工作流尚未发布任何版本，请先发布后再运行", code=400)
+            ver = (
+                await db.execute(
+                    select(WorkflowVersion).where(
+                        WorkflowVersion.id == wf.published_version_id,
+                        WorkflowVersion.workflow_id == workflow_id,
+                        WorkflowVersion.workspace_id == workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if ver is None:
+                raise BusinessError("发布版本快照不存在", code=404)
+            target_graph = ver.graph_snapshot
+            version_id = ver.id
+        else:
+            target_graph = (
+                body.draft_graph if body.draft_graph is not None else wf.draft_graph
+            )
 
         validation = validate_graph(target_graph)
         if not validation.valid:
@@ -294,7 +320,7 @@ async def prepare_workflow_run(
             )
             raise BusinessError(f"工作流校验失败: {first_msg}", code=400)
 
-        return GraphDSL.model_validate(target_graph)
+        return GraphDSL.model_validate(target_graph), version_id
 
 
 async def list_workflow_runs(
@@ -399,3 +425,157 @@ async def get_workflow_run_trace(
     # 用线程池读取本地磁盘 JSON，避免阻塞事件循环
     trace = await asyncio.to_thread(trace_storage.load_json, run.trace_object_key)
     return trace or {"run_id": str(run.id), "events": []}
+
+
+# 人工介入挂起超时上限：超过 24 小时未审批自动标记为 expired（对照 workflow.md 安全要求）
+HUMAN_APPROVAL_EXPIRE_HOURS = 24
+
+
+async def prepare_workflow_resume(
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+    draft_graph: dict[str, Any] | None = None,
+) -> GraphDSL:
+    """
+    审批恢复前置校验（独立短事务）：
+    1. 防越权校验 workspace_id + workflow_id + run_id；
+    2. 校验状态必须为 waiting_human，且未超过 24 小时过期阈值；
+    3. 将状态切回 running 并清空 interrupt_payload，返回可编译的 GraphDSL。
+    """
+    async with AsyncSessionLocal() as db:
+        wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
+        stmt = select(WorkflowRun).where(
+            WorkflowRun.id == run_id,
+            WorkflowRun.workflow_id == workflow_id,
+            WorkflowRun.workspace_id == workspace_id,
+        )
+        run = (await db.execute(stmt)).scalar_one_or_none()
+        if run is None:
+            raise BusinessError("运行记录不存在", code=404)
+        if run.status != "waiting_human":
+            raise BusinessError(f"当前运行状态为 {run.status}，无法恢复审批", code=400)
+
+        # 24 小时过期拦截：超期直接落库 expired 并拒绝恢复
+        now = datetime.datetime.now(datetime.UTC)
+        if (now - run.updated_at) > datetime.timedelta(
+            hours=HUMAN_APPROVAL_EXPIRE_HOURS
+        ):
+            run.status = "expired"
+            run.finished_at = now
+            await db.commit()
+            raise BusinessError(
+                f"该人工审批已超过 {HUMAN_APPROVAL_EXPIRE_HOURS} 小时并自动过期",
+                code=400,
+            )
+
+        target_graph = draft_graph if draft_graph is not None else wf.draft_graph
+        dsl = GraphDSL.model_validate(target_graph)
+
+        run.status = "running"
+        run.interrupt_payload = None
+        await db.commit()
+        return dsl
+
+
+async def prepare_workflow_retry(
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+    draft_graph: dict[str, Any] | None = None,
+) -> GraphDSL:
+    """
+    失败断点续跑前置校验（独立短事务）：
+    校验运行记录归属且状态为 failed，切回 running 并清空 error_message。
+    """
+    async with AsyncSessionLocal() as db:
+        wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
+        stmt = select(WorkflowRun).where(
+            WorkflowRun.id == run_id,
+            WorkflowRun.workflow_id == workflow_id,
+            WorkflowRun.workspace_id == workspace_id,
+        )
+        run = (await db.execute(stmt)).scalar_one_or_none()
+        if run is None:
+            raise BusinessError("运行记录不存在", code=404)
+        if run.status != "failed":
+            raise BusinessError(f"仅失败状态支持断点重试（当前状态：{run.status}）", code=400)
+
+        target_graph = draft_graph if draft_graph is not None else wf.draft_graph
+        dsl = GraphDSL.model_validate(target_graph)
+
+        run.status = "running"
+        run.error_message = None
+        run.finished_at = None
+        await db.commit()
+        return dsl
+
+
+async def cancel_workflow_run(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+) -> None:
+    """
+    主动取消运行中或挂起等待审批的实例，将状态落库为 cancelled。
+    """
+    stmt = select(WorkflowRun).where(
+        WorkflowRun.id == run_id,
+        WorkflowRun.workflow_id == workflow_id,
+        WorkflowRun.workspace_id == workspace_id,
+    )
+    run = (await db.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        raise BusinessError("运行记录不存在", code=404)
+    if run.status not in ("queued", "running", "waiting_human"):
+        raise BusinessError(f"当前状态为 {run.status}，无法取消", code=400)
+
+    run.status = "cancelled"
+    run.finished_at = datetime.datetime.now(datetime.UTC)
+    await db.commit()
+
+
+async def publish_workflow(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    user_id: uuid.UUID,
+    body: WorkflowPublishRequest | None = None,
+) -> WorkflowVersionInfo:
+    """
+    静态校验草稿并冻结生成一条不可变发布版本快照（version 自动递增 1, 2, 3...）。
+    """
+    wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
+
+    validation = validate_graph(wf.draft_graph)
+    if not validation.valid:
+        first_msg = (
+            validation.errors[0].message if validation.errors else "工作流配置不合法"
+        )
+        raise BusinessError(f"发布失败，工作流校验未通过: {first_msg}", code=400)
+
+    # 查询当前最大版本号并 +1
+    max_ver = (
+        await db.execute(
+            select(func.coalesce(func.max(WorkflowVersion.version), 0)).where(
+                WorkflowVersion.workflow_id == workflow_id
+            )
+        )
+    ).scalar_one()
+
+    ver = WorkflowVersion(
+        id=generate_uuid7(),
+        workspace_id=workspace_id,
+        workflow_id=workflow_id,
+        version=int(max_ver) + 1,
+        graph_snapshot=wf.draft_graph,
+        changelog=body.changelog if body else None,
+        created_by=user_id,
+    )
+    db.add(ver)
+    wf.status = "published"
+    wf.published_version_id = ver.id
+    await db.commit()
+    await db.refresh(ver)
+    return WorkflowVersionInfo.model_validate(ver)

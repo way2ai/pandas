@@ -1,6 +1,11 @@
 // 核心结构 + elkjs 自动布局
 
-import type { GraphDSL, ValidationErrorItem, WorkflowNodeType } from "@/types/workflow";
+import type {
+  ConversationVariable,
+  GraphDSL,
+  ValidationErrorItem,
+  WorkflowNodeType,
+} from "@/types/workflow";
 import {
   addEdge,
   type Connection,
@@ -114,8 +119,12 @@ export function dslToFlow(dsl: GraphDSL): { nodes: FlowNode[]; edges: Edge[] } {
   return { nodes, edges };
 }
 
-// 适配器 2：React Flow 的 nodes / edges -> 后端 GraphDSL（保存 & 校验时调用）
-export function flowToDsl(nodes: FlowNode[], edges: Edge[]): GraphDSL {
+// 适配器 2：React Flow 的 nodes / edges + 会话变量 -> 后端 GraphDSL（保存 & 校验时调用）
+export function flowToDsl(
+  nodes: FlowNode[],
+  edges: Edge[],
+  conversationVariables: ConversationVariable[] = [],
+): GraphDSL {
   return {
     version: "1.0",
     nodes: nodes.map((n) => ({
@@ -132,6 +141,7 @@ export function flowToDsl(nodes: FlowNode[], edges: Edge[]): GraphDSL {
       target: e.target,
       sourceHandle: e.sourceHandle ?? null,
     })),
+    conversation_variables: conversationVariables,
   };
 }
 
@@ -141,6 +151,7 @@ interface WorkflowEditorState {
   description: string | null;
   nodes: FlowNode[];
   edges: Edge[];
+  conversationVariables: ConversationVariable[];
   selectedNodeId: string | null;
   isDirty: boolean; // 是否有未保存的改动
   validationErrors: ValidationErrorItem[];
@@ -155,6 +166,9 @@ interface WorkflowEditorState {
   updateNodeLabel: (nodeId: string, label: string) => void;
   updateNodeConfig: (nodeId: string, patch: Record<string, unknown>) => void;
   deleteNode: (nodeId: string) => void;
+  addConversationVariable: (variable: ConversationVariable) => void;
+  updateConversationVariable: (index: number, variable: ConversationVariable) => void;
+  deleteConversationVariable: (index: number) => void;
   setValidationErrors: (errors: ValidationErrorItem[]) => void;
   markSaved: () => void;
   autoLayout: () => Promise<void>;
@@ -167,6 +181,7 @@ export const useWorkflowEditorStore = create<WorkflowEditorState>((set, get) => 
   description: null,
   nodes: [],
   edges: [],
+  conversationVariables: [],
   selectedNodeId: null,
   isDirty: false,
   validationErrors: [],
@@ -179,6 +194,7 @@ export const useWorkflowEditorStore = create<WorkflowEditorState>((set, get) => 
       description,
       nodes,
       edges,
+      conversationVariables: dsl.conversation_variables ?? [],
       selectedNodeId: null,
       isDirty: false,
       validationErrors: [],
@@ -239,9 +255,29 @@ export const useWorkflowEditorStore = create<WorkflowEditorState>((set, get) => 
       isDirty: true,
     }),
 
+  addConversationVariable: (variable) =>
+    set({
+      conversationVariables: [...get().conversationVariables, variable],
+      isDirty: true,
+    }),
+
+  updateConversationVariable: (index, variable) =>
+    set({
+      conversationVariables: get().conversationVariables.map((v, i) =>
+        i === index ? variable : v,
+      ),
+      isDirty: true,
+    }),
+
+  deleteConversationVariable: (index) =>
+    set({
+      conversationVariables: get().conversationVariables.filter((_, i) => i !== index),
+      isDirty: true,
+    }),
+
   setValidationErrors: (errors) => set({ validationErrors: errors }),
   markSaved: () => set({ isDirty: false }),
-  toDSL: () => flowToDsl(get().nodes, get().edges),
+  toDSL: () => flowToDsl(get().nodes, get().edges, get().conversationVariables),
 
   // elkjs 一键水平自动布局（从左到右 RIGHT，节点间距 80px）
   autoLayout: async () => {

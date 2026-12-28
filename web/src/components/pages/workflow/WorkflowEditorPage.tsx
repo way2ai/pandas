@@ -1,3 +1,13 @@
+/**
+ * 工作流工作台主页面（参考 Dify 左侧导航与路径式路由）：
+ * - 路由结构：
+ *   /workflows/:id/workflow   -> 编排
+ *   /workflows/:id/access     -> 访问入口
+ *   /workflows/:id/logs       -> 日志
+ *   /workflows/:id/monitoring -> 监测
+ *   /workflows/:id/web        -> Web 应用独立入口
+ * - 高度由父级 .app-layout--fullscreen（100vh）严格分配剩余空间，避免与顶部 Header 发生重叠。
+ */
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { workflowApi } from "@/services/workflowApi";
@@ -7,21 +17,38 @@ import type { WorkflowNodeType } from "@/types/workflow";
 import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
-  ArrowLeft,
+  Braces,
   CheckCircle,
-  History,
+  ChevronLeft,
+  FileText,
+  Gauge,
   LayoutGrid,
+  LayoutTemplate,
   Play,
   Rocket,
   Save,
-  Webhook,
+  Sparkles,
+  Workflow,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import { workflowNodeTypes } from "./nodes/WorkflowNodes";
+import { ConversationVariablesPanel } from "./nodes/panels/ConversationVariablesPanel";
 import { DebugRunPanel } from "./nodes/panels/DebugRunPanel";
 import { NodeConfigPanel } from "./nodes/panels/NodeConfigPanel";
-import { TriggersDialog } from "./nodes/panels/TriggersDialog";
+import { WorkflowAccessView } from "./views/WorkflowAccessView";
+import { WorkflowLogsView } from "./views/WorkflowLogsView";
+import { WorkflowMonitoringView } from "./views/WorkflowMonitoringView";
+import { WorkflowWebAppView } from "./views/WorkflowWebAppView";
+
+type StudioSection = "workflow" | "access" | "logs" | "monitoring";
+
+const STUDIO_NAV_ITEMS: { key: StudioSection; label: string; icon: ReactNode }[] = [
+  { key: "workflow", label: "编排", icon: <LayoutTemplate className="h-4 w-4" /> },
+  { key: "access", label: "访问入口", icon: <Sparkles className="h-4 w-4" /> },
+  { key: "logs", label: "日志", icon: <FileText className="h-4 w-4" /> },
+  { key: "monitoring", label: "监测", icon: <Gauge className="h-4 w-4" /> },
+];
 
 const PALETTE: { type: WorkflowNodeType; label: string }[] = [
   { type: "start", label: "开始" },
@@ -32,15 +59,25 @@ const PALETTE: { type: WorkflowNodeType; label: string }[] = [
   { type: "end", label: "结束" },
 ];
 
+function parseSection(raw: string | undefined): StudioSection {
+  if (raw === "access" || raw === "logs" || raw === "monitoring") {
+    return raw;
+  }
+  return "workflow";
+}
+
 export default function WorkflowEditorPage() {
-  // useParams 读取 URL 里的 :id（对应 /workflows/:id）
-  const { id } = useParams<{ id: string }>();
+  // useParams 读取 URL 里的 :id 和 :section（对应 /workflows/:id/:section）
+  const { id, section } = useParams<{ id: string; section?: string }>();
   const navigate = useNavigate();
+  const activeSection = parseSection(section);
+  const isWebEntryMode = section === "web";
 
   const {
     name,
     nodes,
     edges,
+    conversationVariables,
     isDirty,
     validationErrors,
     initWorkflow,
@@ -61,7 +98,7 @@ export default function WorkflowEditorPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
-  const [showTriggers, setShowTriggers] = useState(false);
+  const [showConvVars, setShowConvVars] = useState(false);
 
   // useMemo 派生带动画状态的边列表：不污染编辑态 edges，只在运行态变化时重新计算
   const displayEdges = useMemo(
@@ -82,6 +119,12 @@ export default function WorkflowEditorPage() {
       initWorkflow(wf.id, wf.name, wf.description, wf.draft_graph);
     });
   }, [id, initWorkflow, resetRun]);
+
+  /** 切换左侧导航菜单，跳转到对应路径式 URL（如 /workflows/:id/workflow） */
+  const handleSelectSection = (nextSection: StudioSection) => {
+    if (!id) return;
+    navigate(`/workflows/${id}/${nextSection}`);
+  };
 
   // 保存草稿到后端 PostgreSQL
   const handleSave = async () => {
@@ -122,122 +165,212 @@ export default function WorkflowEditorPage() {
     }
   };
 
+  // 当通过 Web 入口 URL（/workflows/:id/web）打开时，直接渲染独立的 Web 应用运行页
+  if (isWebEntryMode && id) {
+    return <WorkflowWebAppView workflowId={id} />;
+  }
+
   return (
-    <div className="flex h-[calc(100vh-120px)] flex-col">
-      {/* 顶部工具栏 */}
-      <div className="flex items-center justify-between border-b bg-background px-4 py-2">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={() => navigate("/workflows")}>
-            <ArrowLeft className="mr-1 h-4 w-4" />
-            返回
-          </Button>
-          <span className="font-semibold">{name || "加载中..."}</span>
-          {isDirty && <Badge variant="secondary">未保存</Badge>}
-          {notice && <span className="text-xs text-muted-foreground">{notice}</span>}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setShowTriggers(true)}>
-            <Webhook className="mr-1 h-4 w-4" />
-            触发器
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate(`/workflows/${id}/runs`)}>
-            <History className="mr-1 h-4 w-4" />
-            运行历史
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => void autoLayout()}>
-            <LayoutGrid className="mr-1 h-4 w-4" />
-            一键布局
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => void handleValidate()}>
-            <CheckCircle className="mr-1 h-4 w-4" />
-            校验
-          </Button>
-          <Button size="sm" disabled={saving} onClick={() => void handleSave()}>
-            <Save className="mr-1 h-4 w-4" />
-            {saving ? "保存中..." : "保存"}
-          </Button>
-          <Button variant="outline" size="sm" disabled={saving} onClick={() => void handlePublish()}>
-            <Rocket className="mr-1 h-4 w-4" />
-            发布
-          </Button>
-          <Button
-            variant={showDebug ? "default" : "secondary"}
-            size="sm"
-            onClick={() => {
-              // 打开调试抽屉时收起节点配置面板，避免右侧两个抽屉互斥冲突
-              selectNode(null);
-              setShowDebug((v) => !v);
-            }}
+    <div className="flex min-h-0 flex-1 overflow-hidden bg-background">
+      {/* 左侧 Dify 风格工作台导航栏 */}
+      <aside className="flex w-52 shrink-0 flex-col border-r bg-background">
+        {/* 顶部返回工作室入口 */}
+        <div className="flex items-center justify-between px-3 py-2.5">
+          <button
+            type="button"
+            onClick={() => navigate("/workflows")}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
-            <Play className="mr-1 h-4 w-4" />
-            调试运行
-          </Button>
+            <ChevronLeft className="h-3.5 w-3.5" />
+            <span>工作室</span>
+          </button>
         </div>
+
+        {/* 工作流应用名片 */}
+        <div className="mx-3 mb-3 flex items-center gap-2.5 rounded-lg border bg-muted/20 p-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600/10 text-blue-600">
+            <Workflow className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-semibold text-foreground">
+              {name || "加载中..."}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                WORKFLOW
+              </span>
+              {isDirty && (
+                <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+                  未保存
+                </Badge>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 左侧主菜单：编排 / 访问入口 / 日志 / 监测 */}
+        <nav className="flex-1 space-y-1 px-2.5">
+          {STUDIO_NAV_ITEMS.map((item) => {
+            const isActive = activeSection === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => handleSelectSection(item.key)}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs transition-colors ${
+                  isActive
+                    ? "bg-blue-50 font-medium text-blue-600"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </aside>
+
+      {/* 右侧主内容区：按菜单动态切换 */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {activeSection === "workflow" && (
+          <>
+            {/* 编排页顶部操作工具栏 */}
+            <div className="flex items-center justify-between border-b bg-background px-4 py-2">
+              <div className="flex items-center gap-2.5">
+                <span className="text-sm font-semibold">编排</span>
+                {notice && <span className="text-xs text-muted-foreground">{notice}</span>}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant={showConvVars ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => {
+                    selectNode(null);
+                    setShowDebug(false);
+                    setShowConvVars((v) => !v);
+                  }}
+                >
+                  <Braces className="mr-1 h-4 w-4" />
+                  会话变量
+                  {conversationVariables.length > 0 && (
+                    <Badge variant="secondary" className="ml-1.5 h-4 px-1 text-[10px]">
+                      {conversationVariables.length}
+                    </Badge>
+                  )}
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => void autoLayout()}>
+                  <LayoutGrid className="mr-1 h-4 w-4" />
+                  一键布局
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => void handleValidate()}>
+                  <CheckCircle className="mr-1 h-4 w-4" />
+                  校验
+                </Button>
+                <Button size="sm" disabled={saving} onClick={() => void handleSave()}>
+                  <Save className="mr-1 h-4 w-4" />
+                  {saving ? "保存中..." : "保存"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => void handlePublish()}
+                >
+                  <Rocket className="mr-1 h-4 w-4" />
+                  发布
+                </Button>
+                <Button
+                  variant={showDebug ? "default" : "secondary"}
+                  size="sm"
+                  onClick={() => {
+                    // 打开调试抽屉时收起节点配置与会话变量面板，避免右侧抽屉冲突
+                    selectNode(null);
+                    setShowConvVars(false);
+                    setShowDebug((v) => !v);
+                  }}
+                >
+                  <Play className="mr-1 h-4 w-4" />
+                  调试运行
+                </Button>
+              </div>
+            </div>
+
+            {/* 校验报错横幅：点击错误条可直接定位选中对应节点！ */}
+            {validationErrors.length > 0 && (
+              <div className="flex flex-wrap gap-2 border-b bg-red-50 px-4 py-2 text-xs text-red-700">
+                {validationErrors.map((e, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className="rounded border border-red-200 bg-white px-2 py-0.5 hover:bg-red-100"
+                    onClick={() => e.node_id && selectNode(e.node_id)}
+                  >
+                    {e.node_id ? `[${e.node_id}] ` : ""}
+                    {e.message}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* 编排主体：节点组件栏 + React Flow 画布 + 右侧配置/调试抽屉 */}
+            <div className="flex flex-1 overflow-hidden">
+              <div className="w-40 shrink-0 space-y-2 border-r bg-muted/20 p-3">
+                <div className="text-xs font-medium text-muted-foreground">添加节点</div>
+                {PALETTE.map((item) => (
+                  <Button
+                    key={item.type}
+                    variant="outline"
+                    size="sm"
+                    className="w-full justify-start text-xs"
+                    onClick={() => addNode(item.type)}
+                  >
+                    + {item.label}
+                  </Button>
+                ))}
+              </div>
+
+              <div className="flex-1">
+                <ReactFlow
+                  nodes={nodes}
+                  edges={displayEdges}
+                  nodeTypes={workflowNodeTypes}
+                  onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  onConnect={onConnect}
+                  onNodeClick={(_, node) => {
+                    setShowDebug(false);
+                    setShowConvVars(false);
+                    selectNode(node.id);
+                  }}
+                  onPaneClick={() => selectNode(null)}
+                  fitView
+                >
+                  <Background />
+                  <Controls />
+                  <MiniMap />
+                </ReactFlow>
+              </div>
+
+              {showDebug ? (
+                <DebugRunPanel onClose={() => setShowDebug(false)} />
+              ) : showConvVars ? (
+                <ConversationVariablesPanel onClose={() => setShowConvVars(false)} />
+              ) : (
+                <NodeConfigPanel />
+              )}
+            </div>
+          </>
+        )}
+
+        {activeSection === "access" && id && (
+          <WorkflowAccessView workflowId={id} workflowName={name} />
+        )}
+
+        {activeSection === "logs" && id && <WorkflowLogsView workflowId={id} />}
+
+        {activeSection === "monitoring" && id && <WorkflowMonitoringView workflowId={id} />}
       </div>
-
-      {/* 校验报错横幅：点击错误条可直接定位选中对应节点！ */}
-      {validationErrors.length > 0 && (
-        <div className="flex flex-wrap gap-2 border-b bg-red-50 px-4 py-2 text-xs text-red-700">
-          {validationErrors.map((e, i) => (
-            <button
-              key={i}
-              type="button"
-              className="rounded border border-red-200 bg-white px-2 py-0.5 hover:bg-red-100"
-              onClick={() => e.node_id && selectNode(e.node_id)}
-            >
-              {e.node_id ? `[${e.node_id}] ` : ""}
-              {e.message}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* 主体：左侧节点栏 + 中间 React Flow 画布（Step 7.3 再在右侧放 NodeConfigPanel） */}
-      <div className="flex flex-1 overflow-hidden">
-        <aside className="w-44 shrink-0 border-r bg-muted/20 p-3 space-y-2">
-          <div className="text-xs font-medium text-muted-foreground">添加节点</div>
-          {PALETTE.map((item) => (
-            <Button
-              key={item.type}
-              variant="outline"
-              size="sm"
-              className="w-full justify-start"
-              onClick={() => addNode(item.type)}
-            >
-              + {item.label}
-            </Button>
-          ))}
-        </aside>
-
-        <div className="flex-1">
-          <ReactFlow
-            nodes={nodes}
-            edges={displayEdges}
-            nodeTypes={workflowNodeTypes}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            onNodeClick={(_, node) => {
-              setShowDebug(false);
-              selectNode(node.id);
-            }}
-            onPaneClick={() => selectNode(null)}
-            fitView
-          >
-            <Background />
-            <Controls />
-            <MiniMap />
-          </ReactFlow>
-        </div>
-
-        {/* 右侧抽屉：必须在 flex-1 画布容器外部作为兄弟节点，才能水平并排在右侧！ */}
-        {showDebug ? <DebugRunPanel onClose={() => setShowDebug(false)} /> : <NodeConfigPanel />}
-      </div>
-
-      {/* 外部触发器管理弹窗（Webhook） */}
-      {id && (
-        <TriggersDialog workflowId={id} open={showTriggers} onOpenChange={setShowTriggers} />
-      )}
     </div>
   );
 }

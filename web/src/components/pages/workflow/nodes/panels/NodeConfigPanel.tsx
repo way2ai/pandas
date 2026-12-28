@@ -350,61 +350,140 @@ function StartConfigForm({
     onChange({ variables: vars.map((v, i) => (i === idx ? { ...v, ...patch } : v)) });
 
   return (
-    <div className="space-y-2">
-      <Label>工作流入参列表</Label>
-      {vars.map((v, idx) => (
-        <div key={idx} className="space-y-1.5 rounded-md border p-2">
-          <div className="flex gap-1.5">
-            <Input
-              placeholder="变量名，如 query"
-              value={v.name}
-              onChange={(e) => updateVar(idx, { name: e.target.value })}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => onChange({ variables: vars.filter((_, i) => i !== idx) })}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <select
-              className="rounded border px-2 py-1"
-              value={v.type}
-              onChange={(e) => updateVar(idx, { type: e.target.value })}
-            >
-              <option value="string">string</option>
-              <option value="number">number</option>
-              <option value="boolean">boolean</option>
-              <option value="object">object</option>
-              <option value="array">array</option>
-            </select>
-            <label className="flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={v.required}
-                onChange={(e) => updateVar(idx, { required: e.target.checked })}
+    <div className="space-y-3">
+      {/* 内置默认输入字段展示（对应图 3：userinput.query 与 startinput.files） */}
+      <div className="space-y-1.5">
+        <Label className="text-xs text-muted-foreground">默认内置输入字段</Label>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between rounded-md border bg-muted/25 px-2.5 py-1.5 text-xs">
+            <div className="flex items-center gap-1.5 font-mono">
+              <span className="text-primary">{"{x}"}</span>
+              <span>userinput.query</span>
+              <HelpTooltip
+                title="{{userinput.query}} · string"
+                content="Web 对话入口底部输入框的默认提问内容，任意下游节点均可输入 '/' 直接引用。"
               />
-              必填
-            </label>
+            </div>
+            <span className="rounded border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              string
+            </span>
+          </div>
+          <div className="flex items-center justify-between rounded-md border bg-muted/25 px-2.5 py-1.5 text-xs">
+            <div className="flex items-center gap-1.5 font-mono">
+              <span className="text-primary">{"{x}"}</span>
+              <span>startinput.files</span>
+              <HelpTooltip
+                title="{{startinput.files}} · array"
+                content="Web 对话入口上传的附件列表（MinIO 对象存储 + 自动过期删除）。需在下方开启文件上传开关后展示附件图标。"
+              />
+            </div>
+            <span className="rounded border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              array
+            </span>
           </div>
         </div>
-      ))}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="w-full"
-        onClick={() =>
-          onChange({
-            variables: [...vars, { name: "", type: "string", required: true, default: null }],
-          })
-        }
-      >
-        + 添加入参
-      </Button>
+      </div>
+
+      {/* 文件上传功能开关（开启后 Web 入口才展示上传附件图标） */}
+      <div className="space-y-2 rounded-md border bg-muted/15 p-2.5">
+        <label className="flex cursor-pointer items-center justify-between text-xs font-medium">
+          <span className="flex items-center gap-1.5">
+            <span>启用文件上传（startinput.files）</span>
+            <HelpTooltip
+              title="附件上传说明"
+              content="开启后，Web 对话入口输入框右侧才会显示回形针上传图标。上传文件存入 MinIO 对象存储并配置自动过期清理，且受单用户每分钟上传频次限流保护。"
+            />
+          </span>
+          <input
+            type="checkbox"
+            checked={Boolean(cfg.file_upload_enabled)}
+            onChange={(e) => onChange({ file_upload_enabled: e.target.checked })}
+          />
+        </label>
+        {cfg.file_upload_enabled && (
+          <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">单次最多文件数</Label>
+              <Input
+                type="number"
+                min={1}
+                max={10}
+                value={cfg.max_files ?? 5}
+                onChange={(e) => onChange({ max_files: Number(e.target.value) })}
+                className="h-7 text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">单文件上限 (MB)</Label>
+              <Input
+                type="number"
+                min={1}
+                max={50}
+                value={cfg.max_file_size_mb ?? 10}
+                onChange={(e) => onChange({ max_file_size_mb: Number(e.target.value) })}
+                className="h-7 text-xs"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <Label>自定义入参列表（Web 对话开始前需填写）</Label>
+        {vars.map((v, idx) => (
+          <div key={idx} className="space-y-1.5 rounded-md border p-2">
+            <div className="flex gap-1.5">
+              <Input
+                placeholder="变量名，如 name"
+                value={v.name}
+                onChange={(e) => updateVar(idx, { name: e.target.value })}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => onChange({ variables: vars.filter((_, i) => i !== idx) })}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <select
+                className="rounded border px-2 py-1"
+                value={v.type}
+                onChange={(e) => updateVar(idx, { type: e.target.value })}
+              >
+                <option value="string">string</option>
+                <option value="number">number</option>
+                <option value="boolean">boolean</option>
+                <option value="object">object</option>
+                <option value="array">array</option>
+              </select>
+              <label className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={v.required}
+                  onChange={(e) => updateVar(idx, { required: e.target.checked })}
+                />
+                必填
+              </label>
+            </div>
+          </div>
+        ))}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="w-full"
+          onClick={() =>
+            onChange({
+              variables: [...vars, { name: "", type: "string", required: true, default: null }],
+            })
+          }
+        >
+          + 添加入参
+        </Button>
+      </div>
     </div>
   );
 }

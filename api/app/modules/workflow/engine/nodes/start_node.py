@@ -22,6 +22,12 @@ class StartVariable(BaseModel):
 class StartNodeConfig(BaseModel):
     # default_factory=list：每次创建对象时自动调用 list() 生成一个全新空列表
     variables: list[StartVariable] = Field(default_factory=list)
+    # 是否开启 Web 入口文件上传功能（开启后 Web 对话框才展示回形针附件图标）
+    file_upload_enabled: bool = False
+    # 单次对话允许上传的最大附件数量
+    max_files: int = Field(default=5, ge=1, le=10)
+    # 单个附件最大体积（MB）
+    max_file_size_mb: int = Field(default=10, ge=1, le=50)
 
 
 class StartNode(BaseNode):
@@ -53,5 +59,10 @@ class StartNode(BaseNode):
                 elif var.required:
                     # 抛出 ValueError，引擎外层会捕获并转为 node_failed 事件
                     raise ValueError(f"缺少必填入参: {var.name}")
+
+        # 默认透传对话输入框 query 与上传附件列表 files，方便下游通过 start 节点引用
+        inputs.setdefault("query", "")
+        if not isinstance(inputs.get("files"), list):
+            inputs["files"] = []
 
         return inputs

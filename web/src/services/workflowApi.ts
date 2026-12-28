@@ -2,6 +2,7 @@ import { http } from "@/services/request";
 import { useAuthStore } from "@/stores/authStore";
 import type {
   GraphDSL,
+  UploadedWorkflowFile,
   WorkflowDetail,
   WorkflowListResult,
   WorkflowMetricsResult,
@@ -181,4 +182,29 @@ export const workflowApi = {
     http.patch<WorkflowTriggerItem>(`/workflows/${workflowId}/triggers/${triggerId}`, { enabled }),
   deleteTrigger: (workflowId: string, triggerId: string) =>
     http.delete<null>(`/workflows/${workflowId}/triggers/${triggerId}`),
+  // 上传工作流附件到 MinIO 对象存储（原始二进制体 + X-File-Name，返回可放入 inputs.files 的文件元数据）
+  uploadFile: async (workflowId: string, file: File): Promise<UploadedWorkflowFile> => {
+    const { token, currentWorkspaceId } = useAuthStore.getState();
+    const headers: Record<string, string> = {
+      "Content-Type": file.type || "application/octet-stream",
+      "X-File-Name": encodeURIComponent(file.name),
+    };
+    if (token) headers["X-Way2ai-Authorization"] = `Bearer ${token}`;
+    if (currentWorkspaceId) headers["X-Way2ai-Workspace-Id"] = currentWorkspaceId;
+
+    const res = await fetch(`/api/workflows/${workflowId}/files/upload`, {
+      method: "POST",
+      headers,
+      body: file,
+    });
+    const json = (await res.json()) as {
+      code?: number;
+      message?: string;
+      data?: UploadedWorkflowFile;
+    };
+    if (!res.ok || (json.code !== undefined && json.code !== 200) || !json.data) {
+      throw new Error(json.message || `上传失败（HTTP ${res.status}）`);
+    }
+    return json.data;
+  },
 };

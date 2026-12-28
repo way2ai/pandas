@@ -1,15 +1,24 @@
 import asyncio
 import datetime
+import re
 import uuid
 from typing import Annotated, Literal
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import WorkspaceContext, get_current_workspace
+from app.configs.settings import settings
+from app.core.deps import (
+    WorkspaceContext,
+    get_current_user,
+    get_current_workspace,
+)
 from app.core.response import BusinessError, ok
-from app.extensions.database import get_db
+from app.extensions import cache
+from app.extensions.database import AsyncSessionLocal, get_db
+from app.extensions.storage import workflow_file_storage
 from app.models.base import generate_uuid7
 from app.modules.workflow import service
 from app.modules.workflow.engine.fair_queue import (
@@ -219,23 +228,176 @@ async def get_workflow_run_trace(
     return ok(result)
 
 
+async def _resolve_run_auth(
+    workflow_id: uuid.UUID,
+    request: Request,
+) -> tuple[uuid.UUID, str, bool]:
+    """
+    工作流运行接口双鉴权解析器：
+    1. 开放 API 密钥模式：Authorization / X-Way2ai-Authorization 为 "Bearer app-..."，
+       直接校验 workflow_triggers 中的 api_key 哈希，无需额外传 X-Way2ai-Workspace-Id；
+    2. 登录态 JWT 模式：走原有 get_current_user + get_current_workspace 成员归属校验。
+
+    返回:
+        (workspace_id, end_user_id, is_api_key)
+    """
+    auth_header = request.headers.get("X-Way2ai-Authorization") or request.headers.get(
+        "Authorization"
+    )
+    if not auth_header:
+        raise BusinessError("缺少鉴权请求头（Authorization 或 X-Way2ai-Authorization）", code=401)
+    if not auth_header.startswith("Bearer "):
+        raise BusinessError("无效的 Token 格式，应为 Bearer <token>", code=401)
+
+    token = auth_header[7:].strip()
+    if not token:
+        raise BusinessError("Token 不能为空", code=401)
+
+    # 分支 1：工作流专属 API Key（app- 开头）
+    if token.startswith("app-"):
+        workspace_id, caller_id = await service.verify_workflow_api_key(
+            workflow_id, token
+        )
+        return workspace_id, caller_id, True
+
+    # 分支 2：标准登录态 JWT（使用短事务校验后立刻释放 DB 连接，不占 SSE 期间连接池）
+    raw_ws_id = request.headers.get("X-Way2ai-Workspace-Id")
+    async with AsyncSessionLocal() as db:
+        user = await get_current_user(db=db, authorization=f"Bearer {token}")
+        ws_ctx = await get_current_workspace(
+            current_user=user, db=db, raw_workspace_id=raw_ws_id
+        )
+        return ws_ctx.workspace_id, str(ws_ctx.user.id), False
+
+
+# 允许上传的安全文件扩展名白名单（防止上传可执行脚本）
+ALLOWED_UPLOAD_EXTENSIONS = frozenset(
+    {
+        ".txt",
+        ".md",
+        ".pdf",
+        ".csv",
+        ".json",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+    }
+)
+
+
+@router.post("/{workflow_id}/files/upload")
+async def upload_workflow_file(
+    workflow_id: uuid.UUID,
+    request: Request,
+):
+    """
+    工作流 Web/API 附件上传接口（存入 MinIO 对象存储 + 自动配置到期删除 + Redis 限流）：
+    - 校验工作流 Start 节点是否开启了 file_upload_enabled；
+    - 采用原始二进制请求体 + X-File-Name 请求头，无需 python-multipart 依赖；
+    - 返回的文件对象可直接放进 inputs.files（对应 {{startinput.files}}）。
+    """
+    workspace_id, caller_id, _ = await _resolve_run_auth(workflow_id, request)
+
+    # 1. 限流校验（默认单用户每分钟最多上传 10 个文件，超限返回 429）
+    allowed = await cache.check_file_upload_rate_limit(
+        str(workspace_id),
+        caller_id,
+        limit=settings.FILE_UPLOAD_RATE_LIMIT_PER_MIN,
+        window_seconds=60,
+    )
+    if not allowed:
+        raise BusinessError(
+            f"附件上传过于频繁（每分钟上限 {settings.FILE_UPLOAD_RATE_LIMIT_PER_MIN} 个），请稍后再试",
+            code=429,
+        )
+
+    # 2. 校验工作流存在且 Start 节点已开启文件上传功能
+    async with AsyncSessionLocal() as db:
+        wf = await service.get_workflow(
+            db, workspace_id=workspace_id, workflow_id=workflow_id
+        )
+    start_node = next(
+        (n for n in wf.draft_graph.get("nodes", []) if n.get("type") == "start"),
+        None,
+    )
+    start_cfg = (start_node or {}).get("data", {}).get("config", {})
+    if not start_cfg.get("file_upload_enabled", False):
+        raise BusinessError("当前工作流未开启文件上传功能，请在开始节点中启用", code=400)
+
+    max_size_mb = int(start_cfg.get("max_file_size_mb") or 10)
+    max_bytes = max(1, min(max_size_mb, 50)) * 1024 * 1024
+
+    # 3. 校验文件名、扩展名白名单与体积上限
+    raw_name = unquote(request.headers.get("X-File-Name", "attachment.bin")).strip()
+    safe_name = re.sub(r"[^a-zA-Z0-9._\-\u4e00-\u9fa5]", "_", raw_name)[:120] or "file.bin"
+    dot_idx = safe_name.rfind(".")
+    ext = safe_name[dot_idx:].lower() if dot_idx != -1 else ""
+    if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+        raise BusinessError(f"不支持的文件类型：{ext or '未知'}", code=400)
+
+    body_bytes = await request.body()
+    if not body_bytes:
+        raise BusinessError("上传文件不能为空", code=400)
+    if len(body_bytes) > max_bytes:
+        raise BusinessError(f"单个文件大小不能超过 {max_size_mb} MB", code=400)
+
+    content_type = (
+        request.headers.get("Content-Type") or "application/octet-stream"
+    ).split(";")[0].strip()
+
+    # 4. 上传至 MinIO（自动按 FILE_EXPIRE_DAYS 生命周期到期删除；本地无 MinIO 时自动降级本地 TTL 存储）
+    file_id = str(generate_uuid7())
+    object_key = f"uploads/{workspace_id}/{workflow_id}/{file_id}_{safe_name}"
+    storage_backend = await workflow_file_storage.upload_file(
+        object_key=object_key,
+        content=body_bytes,
+        content_type=content_type,
+    )
+    expires_at = (
+        datetime.datetime.now(datetime.UTC)
+        + datetime.timedelta(days=max(1, settings.FILE_EXPIRE_DAYS))
+    ).isoformat()
+
+    return ok(
+        {
+            "file_id": file_id,
+            "filename": safe_name,
+            "content_type": content_type,
+            "size": len(body_bytes),
+            "object_key": object_key,
+            "storage": storage_backend,
+            "expires_at": expires_at,
+        }
+    )
+
+
 @router.post("/{workflow_id}/run")
 async def run_workflow(
     workflow_id: uuid.UUID,
     body: WorkflowRunRequest,
     request: Request,
-    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
 ):
-    """触发工作流执行，返回串行 SSE 事件流"""
+    """触发工作流执行（同时支持登录态 JWT 与开放 API Key 鉴权），返回串行 SSE 事件流"""
+    # 0. 双鉴权解析（API Key 或 JWT）
+    workspace_id, end_user_id, is_api_key = await _resolve_run_auth(
+        workflow_id, request
+    )
+
     # 1. 用路由短连接先校验空间归属与 DSL（失败直接返回 JSON 400/404，不开启 SSE）
     dsl, version_id = await service.prepare_workflow_run(
-        workspace_id=ctx.workspace_id, workflow_id=workflow_id, body=body
+        workspace_id=workspace_id, workflow_id=workflow_id, body=body
     )
 
     # 2. 抢占单工作流 Redis 并发槽位（最多同时 3 个），超限直接 429 快速拒绝，不碰数据库！
     run_id = generate_uuid7()
     acquired = await workflow_limiter.acquire(
-        str(ctx.workspace_id), str(workflow_id), str(run_id)
+        str(workspace_id), str(workflow_id), str(run_id)
     )
     if not acquired:
         raise BusinessError(
@@ -246,17 +408,17 @@ async def run_workflow(
     try:
         await create_run_record(
             run_id=run_id,
-            workspace_id=ctx.workspace_id,
+            workspace_id=workspace_id,
             workflow_id=workflow_id,
             version_id=version_id,
             inputs=body.inputs,
-            trigger_type=body.mode,
-            end_user_id=str(ctx.user.id),
+            trigger_type="api" if is_api_key else body.mode,
+            end_user_id=end_user_id,
             session_id=body.session_id,
         )
     except Exception:
         await workflow_limiter.release(
-            str(ctx.workspace_id), str(workflow_id), str(run_id)
+            str(workspace_id), str(workflow_id), str(run_id)
         )
         raise
 
@@ -265,26 +427,27 @@ async def run_workflow(
     task = asyncio.create_task(
         execute_workflow_run(
             run_id=run_id,
-            workspace_id=ctx.workspace_id,
+            workspace_id=workspace_id,
             workflow_id=workflow_id,
             dsl=dsl,
             inputs=body.inputs,
             sse=sse,
             session_id=body.session_id,
+            conversation_variables=body.conversation_variables,
         )
     )
     register_active_task(run_id, task)
 
-    # 4. 包装 SSE 生成器：debug 模式下若前端断开连接，立刻取消后台任务释放资源
+    # 5. 包装 SSE 生成器：debug 模式下若前端断开连接，立刻取消后台任务释放资源
     async def event_generator():
         try:
             async for chunk in sse.stream():
-                if body.mode == "debug" and await request.is_disconnected():
+                if not is_api_key and body.mode == "debug" and await request.is_disconnected():
                     task.cancel()
                     break
                 yield chunk
         except asyncio.CancelledError:
-            if body.mode == "debug":
+            if not is_api_key and body.mode == "debug":
                 task.cancel()
             raise
 

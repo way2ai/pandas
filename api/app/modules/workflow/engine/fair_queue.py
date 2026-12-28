@@ -31,6 +31,7 @@ class QueuedWorkflowJob:
     dsl: GraphDSL
     inputs: dict[str, Any]
     session_id: str | None = None
+    conversation_variables: dict[str, Any] | None = None
 
 
 class FairWorkflowQueue:
@@ -125,6 +126,7 @@ class FairWorkflowQueue:
                             inputs=job.inputs,
                             sse=sse,
                             session_id=job.session_id,
+                            conversation_variables=job.conversation_variables,
                         )
                     )
                     register_active_task(job.run_id, task)

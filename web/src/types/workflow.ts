@@ -30,10 +30,19 @@ export interface GraphEdge {
   sourceHandle?: string | null;
 }
 
+/** 自定义会话变量（在同一个 session_id 会话期间持久化生效，节点内通过 {{conversation.xxx}} 引用） */
+export interface ConversationVariable {
+  name: string;
+  type: "string" | "number" | "boolean" | "object" | "array";
+  default_value: unknown;
+  description?: string;
+}
+
 export interface GraphDSL {
   version: string;
   nodes: GraphNode[];
   edges: GraphEdge[];
+  conversation_variables?: ConversationVariable[];
 }
 
 // 工作流 CRUD & 校验响应模型（对应 schemas.py）
@@ -136,6 +145,23 @@ export interface StartVariable {
 
 export interface StartNodeConfig {
   variables: StartVariable[];
+  /** 是否开启 Web 入口文件上传功能（开启后才在 Web 聊天栏显示回形针图标） */
+  file_upload_enabled?: boolean;
+  /** 单次对话最大附件数 */
+  max_files?: number;
+  /** 单个附件最大体积（MB） */
+  max_file_size_mb?: number;
+}
+
+/** 工作流上传附件返回对象（存入 MinIO，带有效期，透传到 startinput.files） */
+export interface UploadedWorkflowFile {
+  file_id: string;
+  filename: string;
+  content_type: string;
+  size: number;
+  object_key: string;
+  storage: "minio" | "local";
+  expires_at: string;
 }
 
 export type ModelParams = {
@@ -208,6 +234,7 @@ export interface WorkflowRunRequest {
   mode: "debug" | "published";
   inputs: Record<string, unknown>;
   session_id?: string | null;
+  conversation_variables?: Record<string, unknown>;
   draft_graph?: Record<string, unknown> | null;
 }
 

@@ -1,4 +1,6 @@
+import json
 import secrets  # 安全随机数与防时序攻击比对工具
+from typing import Any
 
 import redis.asyncio as redis  # 导入 redis 官方自带的异步子模块
 
@@ -14,6 +16,9 @@ redis_client = redis.from_url(
 VERIFY_CODE_PREFIX = "auth:verify_code:"
 WORKSPACE_MEMBER_PREFIX = "ws:member:"
 WORKSPACE_MEMBER_TTL_SECONDS = 300  # 空间成员角色缓存 5 分钟，变更时主动删除保证秒级生效
+WORKFLOW_CONV_PREFIX = "wf:conv:"
+WORKFLOW_CONV_TTL_SECONDS = 7 * 24 * 3600  # 会话变量默认保留 7 天（会话期间生效）
+FILE_UPLOAD_RATE_PREFIX = "wf:upload_rate:"
 
 
 async def generate_and_store_code(email: str) -> str:
@@ -108,6 +113,86 @@ async def invalidate_workspace_member_role(workspace_id: str, user_id: str) -> N
         await redis_client.delete(key)
     except redis.RedisError:
         pass
+
+
+async def get_workflow_conversation_vars(
+    workspace_id: str, workflow_id: str, session_id: str
+) -> dict[str, Any]:
+    """
+    从 Redis 读取指定工作流在当前 session_id 下已持久化的会话变量。
+
+    参数:
+        workspace_id: 工作空间 UUID 字符串
+        workflow_id: 工作流 UUID 字符串
+        session_id: 会话 ID
+
+    返回:
+        会话变量字典；未命中或 Redis 异常时返回空字典
+    """
+    key = f"{WORKFLOW_CONV_PREFIX}{workspace_id}:{workflow_id}:{session_id}"
+    try:
+        raw = await redis_client.get(key)
+        if not raw:
+            return {}
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except (redis.RedisError, ValueError):
+        return {}
+
+
+async def set_workflow_conversation_vars(
+    workspace_id: str,
+    workflow_id: str,
+    session_id: str,
+    variables: dict[str, Any],
+) -> None:
+    """
+    将合并后的会话变量写入 Redis（按 session_id 隔离，带 TTL 自动过期），
+    保证同一会话后续轮次自动继承这些变量。
+
+    参数:
+        workspace_id: 工作空间 UUID 字符串
+        workflow_id: 工作流 UUID 字符串
+        session_id: 会话 ID
+        variables: 待持久化的会话变量字典
+    """
+    key = f"{WORKFLOW_CONV_PREFIX}{workspace_id}:{workflow_id}:{session_id}"
+    try:
+        await redis_client.set(
+            key,
+            json.dumps(variables, ensure_ascii=False),
+            ex=WORKFLOW_CONV_TTL_SECONDS,
+        )
+    except (redis.RedisError, TypeError):
+        pass
+
+
+async def check_file_upload_rate_limit(
+    workspace_id: str,
+    user_id: str,
+    limit: int = 10,
+    window_seconds: int = 60,
+) -> bool:
+    """
+    基于 Redis 固定窗口计数器的文件上传限流器（防止恶意高频刷上传打满 MinIO/带宽）。
+
+    参数:
+        workspace_id: 工作空间 UUID 字符串
+        user_id: 上传者标识
+        limit: 窗口期内允许的最大上传次数（默认 10 次/分钟）
+        window_seconds: 限流窗口时长（秒）
+
+    返回:
+        未超限返回 True，超限返回 False（Redis 异常时降级放行）
+    """
+    key = f"{FILE_UPLOAD_RATE_PREFIX}{workspace_id}:{user_id}"
+    try:
+        count = await redis_client.incr(key)
+        if count == 1:
+            await redis_client.expire(key, window_seconds)
+        return count <= limit
+    except redis.RedisError:
+        return True
 
 
 async def close_redis() -> None:

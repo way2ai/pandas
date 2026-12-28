@@ -34,6 +34,17 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str = "https://api.moonshot.cn/v1"
     LLM_DEFAULT_MODEL: str = "kimi-k3"
 
+    # ---- MinIO 对象存储 & 附件上传限流配置 ----
+    MINIO_ENDPOINT: str = "localhost:9000"
+    MINIO_ACCESS_KEY: str = "pandas"
+    MINIO_SECRET_KEY: str = "12345678"
+    MINIO_BUCKET: str = "pandas-workflow-files"
+    MINIO_SECURE: bool = False
+    # 附件有效期（天）：通过 MinIO Bucket Lifecycle 规则与本地 TTL 兜底到期自动删除
+    FILE_EXPIRE_DAYS: int = 7
+    # 单用户每分钟最大上传文件数（防刷盘与带宽打满）
+    FILE_UPLOAD_RATE_LIMIT_PER_MIN: int = 10
+
     # @property 装饰器：把方法伪装成只读属性，访问 settings.KEYS_DIR 时动态计算，不用加括号 ()
     @property
     def KEYS_DIR(self) -> Path:

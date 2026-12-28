@@ -1,4 +1,6 @@
 .header {
+  /* flex-shrink: 0 防止在全屏 Flex 容器（height: 100vh）中被压缩变形 */
+  flex-shrink: 0;
   /* sticky 粘性定位：正常随页面滚动，滚到顶部 top: 0 时自动“吸住”不消失 */
   position: sticky;
   /* 吸顶距离浏览器顶部 0px */

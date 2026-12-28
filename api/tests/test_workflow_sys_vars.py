@@ -94,3 +94,97 @@ def test_runtime_renders_system_global_variables() -> None:
     assert final_state["final_output"] == {
         "out_text": "wf=wf-001|sess=sess-999|run=run-123"
     }
+
+
+def test_validate_conversation_variables() -> None:
+    """已声明的 {{conversation.third_party_user_id}} 应通过校验，未声明的应拦截"""
+    raw = _build_base_graph("uid={{conversation.third_party_user_id}}")
+    raw["conversation_variables"] = [
+        {
+            "name": "third_party_user_id",
+            "type": "string",
+            "default_value": "",
+            "description": "第三方用户 ID",
+        }
+    ]
+    ok_res = validate_graph(raw)
+    assert ok_res.valid is True, f"预期通过校验，实际报错：{ok_res.errors}"
+
+    # 未声明的会话变量必须报错
+    bad_raw = _build_base_graph("bad={{conversation.not_declared}}")
+    bad_res = validate_graph(bad_raw)
+    assert bad_res.valid is False
+    assert any("未定义的会话变量" in err.message for err in bad_res.errors)
+
+    # 节点 ID 禁止使用保留字 conversation
+    reserved_raw = _build_base_graph("ok", start_id="conversation")
+    reserved_res = validate_graph(reserved_raw)
+    assert reserved_res.valid is False
+    assert any("保留关键字" in err.message for err in reserved_res.errors)
+
+
+def test_runtime_renders_conversation_variables() -> None:
+    """运行期注入 node_outputs['conversation'] 后，节点能正确渲染会话变量"""
+    raw = _build_base_graph(
+        "uid={{conversation.third_party_user_id}}|sess={{sys.session_id}}"
+    )
+    raw["conversation_variables"] = [
+        {"name": "third_party_user_id", "type": "string", "default_value": "guest"}
+    ]
+    dsl = GraphDSL.model_validate(raw)
+    graph = compile_graph(dsl, NodeContext(run_id="run-456"))
+
+    final_state = asyncio.run(
+        graph.ainvoke(
+            {
+                "inputs": {},
+                "node_outputs": {
+                    "sys": {
+                        "workflow_id": "wf-001",
+                        "session_id": "sess-777",
+                        "workflow_run_id": "run-456",
+                    },
+                    "conversation": {"third_party_user_id": "u_third_999"},
+                },
+                "step_count": 0,
+                "final_output": {},
+            }
+        )
+    )
+    assert final_state["final_output"] == {
+        "out_text": "uid=u_third_999|sess=sess-777"
+    }
+
+
+def test_userinput_and_startinput_validation_and_runtime() -> None:
+    """校验与运行期渲染 {{userinput.query}} 和 {{startinput.files}}"""
+    raw = _build_base_graph("q={{userinput.query}}|files={{startinput.files}}")
+    ok_res = validate_graph(raw)
+    assert ok_res.valid is True, f"预期通过校验，实际报错：{ok_res.errors}"
+
+    bad_raw = _build_base_graph("bad={{userinput.not_exist}}")
+    bad_res = validate_graph(bad_raw)
+    assert bad_res.valid is False
+    assert any("不存在的输入变量" in err.message for err in bad_res.errors)
+
+    dsl = GraphDSL.model_validate(raw)
+    graph = compile_graph(dsl, NodeContext(run_id="run-789"))
+    builtin_input = {
+        "query": "请总结附件",
+        "files": [{"file_id": "f1", "filename": "report.pdf"}],
+    }
+    final_state = asyncio.run(
+        graph.ainvoke(
+            {
+                "inputs": builtin_input,
+                "node_outputs": {
+                    "userinput": builtin_input,
+                    "startinput": builtin_input,
+                },
+                "step_count": 0,
+                "final_output": {},
+            }
+        )
+    )
+    assert "q=请总结附件" in final_state["final_output"]["out_text"]
+    assert "report.pdf" in final_state["final_output"]["out_text"]

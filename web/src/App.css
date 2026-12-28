@@ -8,9 +8,23 @@
   min-height: 100vh;
 }
 
-/* 中间路由内容区 */
+/* 全屏工作台模式（如工作流编排器）：锁死在 100vh 内，由内部区域各自滚动，彻底杜绝外层滚动导致 Header 与工作区重叠 */
+.app-layout--fullscreen {
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* 中间路由内容区（普通页面保持 block 流，避免子元素 mx-auto 在 flex 下被收缩） */
 .app-main {
   /* flex: 1 是 flex-grow: 1 的简写，意思是“自动吃掉父容器里所有剩余的垂直空间” */
   /* 这样无论中间内容多短，都会把底部的 Footer 稳稳推到屏幕最底端！ */
   flex: 1;
+}
+
+/* 仅全屏工作台模式（/workflows/:id/...）将 main 设为纵向 flex 容器，精准分配剩余视口高度 */
+.app-layout--fullscreen .app-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }

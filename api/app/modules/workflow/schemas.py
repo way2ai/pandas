@@ -66,8 +66,10 @@ class WorkflowRunRequest(BaseModel):
     mode: Literal["debug", "published"] = "debug"
     # 传给 start 节点的初始入参
     inputs: dict[str, Any] = Field(default_factory=dict)
-    # 可选会话分组 ID（用于多轮会话历史归组）
+    # 可选会话分组 ID（用于多轮会话历史归组与会话变量持久化）
     session_id: str | None = Field(default=None, max_length=100)
+    # 可选：本次触发时传入/覆盖的会话变量（例如第三方用户 ID、外部上下文），会话期间持久化生效
+    conversation_variables: dict[str, Any] = Field(default_factory=dict)
     # 可选：前端调试时可直接传当前未保存的画布草稿
     draft_graph: dict[str, Any] | None = None
 

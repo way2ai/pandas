@@ -68,6 +68,7 @@ export function VariableTemplateField({
 }: VariableTemplateFieldProps) {
   const nodes = useWorkflowEditorStore((s) => s.nodes);
   const edges = useWorkflowEditorStore((s) => s.edges);
+  const conversationVariables = useWorkflowEditorStore((s) => s.conversationVariables);
 
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -83,10 +84,10 @@ export function VariableTemplateField({
 
   const isOpen = triggerStart !== null || manualOpen;
 
-  // 计算当前节点可用的上游变量 + 系统全局变量（仅当 nodes/edges/nodeId 变化时重算）
+  // 计算当前节点可用的上游变量 + 自定义会话变量 + 系统全局变量
   const allGroups = useMemo(
-    () => getAvailableVariableGroups(nodeId, nodes, edges),
-    [nodeId, nodes, edges],
+    () => getAvailableVariableGroups(nodeId, nodes, edges, conversationVariables),
+    [nodeId, nodes, edges, conversationVariables],
   );
 
   // 根据 "/" 后输入的关键词实时过滤变量分组

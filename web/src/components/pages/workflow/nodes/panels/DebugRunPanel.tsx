@@ -19,7 +19,8 @@ interface DebugRunPanelProps {
 }
 
 export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
-  const { workflowId, nodes, toDSL, setValidationErrors } = useWorkflowEditorStore();
+  const { workflowId, nodes, conversationVariables, toDSL, setValidationErrors } =
+    useWorkflowEditorStore();
   const {
     runId,
     status,
@@ -44,8 +45,10 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
     (startNode?.data.config as unknown as StartNodeConfig)?.variables ?? []
   ).filter((v) => v.name.trim());
 
-  // 保存用户填写的调试入参（全部先按字符串收集，运行时按变量类型转换）
+  // 保存用户填写的调试入参、会话 ID 与会话变量（全部先按字符串收集，运行时按变量类型转换）
   const [rawInputs, setRawInputs] = useState<Record<string, string>>({});
+  const [sessionId, setSessionId] = useState("");
+  const [rawConvVars, setRawConvVars] = useState<Record<string, string>>({});
   const [approvalComment, setApprovalComment] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   // useRef 保存当前 SSE 请求的取消控制器，不触发重渲染
@@ -79,6 +82,24 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
       return;
     }
 
+    // 整理本次调试传入的会话变量（留空则沿用会话内已持久化值或默认值）
+    const convPayload: Record<string, unknown> = {};
+    for (const cv of conversationVariables) {
+      const raw = rawConvVars[cv.name];
+      if (raw === undefined || raw === "") continue;
+      if (cv.type === "number") convPayload[cv.name] = Number(raw);
+      else if (cv.type === "boolean") convPayload[cv.name] = raw === "true";
+      else if (cv.type === "object" || cv.type === "array") {
+        try {
+          convPayload[cv.name] = JSON.parse(raw);
+        } catch {
+          convPayload[cv.name] = raw;
+        }
+      } else {
+        convPayload[cv.name] = raw;
+      }
+    }
+
     const controller = new AbortController();
     abortRef.current = controller;
     startRun();
@@ -86,7 +107,13 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
     try {
       await streamRunWorkflow(
         workflowId,
-        { mode: "debug", inputs, draft_graph: dsl as unknown as Record<string, unknown> },
+        {
+          mode: "debug",
+          inputs,
+          session_id: sessionId.trim() || undefined,
+          conversation_variables: Object.keys(convPayload).length > 0 ? convPayload : undefined,
+          draft_graph: dsl as unknown as Record<string, unknown>,
+        },
         handleSSEEvent,
         controller.signal,
       );
@@ -212,6 +239,48 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
               </div>
             ))
           )}
+
+          {/* 会话 ID 与自定义会话变量调试区 */}
+          <div className="space-y-2 rounded-lg border bg-muted/20 p-2.5">
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">
+                会话 ID（session_id，可选，同会话内持久化会话变量）
+              </Label>
+              <Input
+                placeholder="例如：debug_sess_001"
+                value={sessionId}
+                onChange={(e) => setSessionId(e.target.value)}
+                className="h-8 font-mono text-xs"
+              />
+            </div>
+
+            {conversationVariables.length > 0 && (
+              <div className="space-y-1.5 border-t pt-2">
+                <Label className="text-[11px] text-muted-foreground">
+                  会话变量（conversation.*，留空沿用上次值或默认值）
+                </Label>
+                {conversationVariables.map((cv) => (
+                  <div key={cv.name} className="space-y-1">
+                    <Label className="font-mono text-[11px]">
+                      {cv.name} ({cv.type})
+                    </Label>
+                    <Input
+                      placeholder={
+                        cv.default_value !== null && cv.default_value !== undefined
+                          ? `默认：${String(cv.default_value)}`
+                          : `输入 ${cv.name}`
+                      }
+                      value={rawConvVars[cv.name] ?? ""}
+                      onChange={(e) =>
+                        setRawConvVars((prev) => ({ ...prev, [cv.name]: e.target.value }))
+                      }
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {status === "running" ? (
             <Button variant="destructive" size="sm" className="w-full" onClick={handleStop}>

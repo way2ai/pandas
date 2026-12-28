@@ -8,7 +8,11 @@
  * 三处 UI 统一从这里读取元数据，保证字段名、类型与后端引擎（nodes/*.py / validator.py / runner.py）严格一致。
  */
 import type { FlowNode } from "@/stores/workflowEditorStore";
-import type { StartNodeConfig, WorkflowNodeType } from "@/types/workflow";
+import type {
+  ConversationVariable,
+  StartNodeConfig,
+  WorkflowNodeType,
+} from "@/types/workflow";
 import type { Edge } from "@xyflow/react";
 
 /** 变量数据类型（与后端 StartVariable / 各节点输出对齐） */
@@ -68,8 +72,32 @@ export interface VariableGroup {
   items: VariableOption[];
 }
 
-/** 系统全局变量命名空间（与后端 validator.py 的 SYSTEM_NAMESPACE 保持一致） */
+/** 系统全局变量与会话变量命名空间（与后端 validator.py 保持一致） */
 export const SYSTEM_NAMESPACE = "sys";
+export const CONVERSATION_NAMESPACE = "conversation";
+export const USER_INPUT_NAMESPACE = "userinput";
+export const START_INPUT_NAMESPACE = "startinput";
+
+/** 默认对话输入内置变量（Web 入口输入框 -> userinput.query，附件上传 -> startinput.files） */
+export const BUILTIN_INPUT_VARIABLES: VariableOption[] = [
+  {
+    namespace: USER_INPUT_NAMESPACE,
+    field: "query",
+    template: "{{userinput.query}}",
+    type: "string",
+    description: "Web 对话底部输入框发送的用户提问文本（默认输入字段）。",
+    isFixed: true,
+  },
+  {
+    namespace: START_INPUT_NAMESPACE,
+    field: "files",
+    template: "{{startinput.files}}",
+    type: "array",
+    description:
+      "Web 对话上传的附件文件列表（仅在开始节点开启文件上传功能后可用，文件存于 MinIO 并带自动过期清理）。",
+    isFixed: true,
+  },
+];
 
 /**
  * 工作流系统全局变量定义（运行期由后端 runner.py 自动注入 state["node_outputs"]["sys"]）。
@@ -323,6 +351,7 @@ export function getAvailableVariableGroups(
   currentNodeId: string,
   nodes: FlowNode[],
   edges: Edge[],
+  conversationVariables: ConversationVariable[] = [],
 ): VariableGroup[] {
   const upstreamIds = getUpstreamNodeIds(currentNodeId, edges);
   const groups: VariableGroup[] = [];
@@ -354,6 +383,36 @@ export function getAvailableVariableGroups(
         type: f.type,
         description: f.description,
         isFixed: f.isFixed,
+      })),
+    });
+  }
+
+  // 默认用户输入变量分组（userinput.query / startinput.files）
+  groups.push({
+    id: USER_INPUT_NAMESPACE,
+    label: "默认用户输入",
+    subLabel: "userinput / startinput",
+    accentDotClass: "bg-blue-500",
+    items: BUILTIN_INPUT_VARIABLES,
+  });
+
+  // 自定义会话变量分组（会话期间持久化生效，所有节点均可引用）
+  const validConvVars = conversationVariables.filter((v) => v.name.trim().length > 0);
+  if (validConvVars.length > 0) {
+    groups.push({
+      id: CONVERSATION_NAMESPACE,
+      label: "会话变量",
+      subLabel: CONVERSATION_NAMESPACE,
+      accentDotClass: "bg-teal-500",
+      items: validConvVars.map((v) => ({
+        namespace: CONVERSATION_NAMESPACE,
+        field: v.name.trim(),
+        template: `{{${CONVERSATION_NAMESPACE}.${v.name.trim()}}}`,
+        type: v.type,
+        description:
+          v.description?.trim() ||
+          "自定义会话变量：在同一个 session_id 会话期间持久化生效，可通过 Web/API 入口传入。",
+        isFixed: true,
       })),
     });
   }

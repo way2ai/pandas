@@ -62,12 +62,24 @@ class GraphEdge(BaseModel):
     source_handle: str | None = Field(default=None, alias="sourceHandle")
 
 
+# 会话变量声明（存储于 GraphDSL 顶层，运行期在同一个 session_id 会话期间生效）
+class ConversationVariable(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    type: Literal["string", "number", "boolean", "object", "array"] = "string"
+    default_value: Any = None
+    description: str = Field(default="", max_length=200)
+
+
 # 画布 DSL 顶层模型
 class GraphDSL(BaseModel):
     version: str = "1.0"
     # 按 workflow.md 约定：单画布硬限制最多 100 个节点，防大 JSONB 拖垮数据库
     nodes: list[GraphNode] = Field(default_factory=list, max_length=100)
     edges: list[GraphEdge] = Field(default_factory=list)
+    # 自定义会话变量列表（会话期间生效，节点内通过 {{conversation.xxx}} 引用）
+    conversation_variables: list[ConversationVariable] = Field(
+        default_factory=list, max_length=50
+    )
 
 
 # 静态校验单条错误（前端可按 node_id/edge_id 直接在画布上标红定位）
@@ -103,12 +115,24 @@ NODE_CONFIG_SCHEMAS: dict[str, type[BaseModel]] = {
 # 匹配形如 {{start_1.query}} 或 {{ llm_1.usage.total_tokens }}，括号 () 表示捕获分组
 TEMPLATE_REF_PATTERN = re.compile(r"\{\{\s*([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_.-]+)\s*\}\}")
 
-# 系统内置全局变量命名空间（保留关键字，禁止作为普通节点 ID）与允许引用的字段集合
+# 系统内置命名空间（均为保留关键字，禁止作为普通节点 ID）
 # frozenset 是不可变集合：查找时间复杂度 O(1)，且防止运行期被意外修改
 SYSTEM_NAMESPACE = "sys"
+CONVERSATION_NAMESPACE = "conversation"
+USER_INPUT_NAMESPACE = "userinput"
+START_INPUT_NAMESPACE = "startinput"
+RESERVED_NAMESPACES: frozenset[str] = frozenset(
+    {
+        SYSTEM_NAMESPACE,
+        CONVERSATION_NAMESPACE,
+        USER_INPUT_NAMESPACE,
+        START_INPUT_NAMESPACE,
+    }
+)
 SYSTEM_GLOBAL_FIELDS: frozenset[str] = frozenset(
     {"workflow_id", "session_id", "workflow_run_id"}
 )
+INPUT_BUILTIN_FIELDS: frozenset[str] = frozenset({"query", "files"})
 
 
 def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
@@ -139,14 +163,14 @@ def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
             )
         return WorkflowValidateResult(valid=False, errors=errors)
 
-    # node.id 不能重复，也不能占用系统保留命名空间 sys
+    # node.id 不能重复，也不能占用系统保留命名空间 sys / conversation
     node_map: dict[str, GraphNode] = {}
     for node in dsl.nodes:
-        if node.id == SYSTEM_NAMESPACE:
+        if node.id in RESERVED_NAMESPACES:
             errors.append(
                 ValidationErrorItem(
                     node_id=node.id,
-                    message=f"节点 ID 不能使用系统保留关键字：{SYSTEM_NAMESPACE}",
+                    message=f"节点 ID 不能使用系统保留关键字：{node.id}",
                 )
             )
         if node.id in node_map:
@@ -154,6 +178,18 @@ def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
                 ValidationErrorItem(node_id=node.id, message=f"节点 ID 重复：{node.id}")
             )
         node_map[node.id] = node
+
+    # 会话变量名不能重复
+    conv_var_names: set[str] = set()
+    for cv in dsl.conversation_variables:
+        if cv.name in conv_var_names:
+            errors.append(
+                ValidationErrorItem(
+                    field="conversation_variables",
+                    message=f"会话变量名重复：{cv.name}",
+                )
+            )
+        conv_var_names.add(cv.name)
 
     # edge.id 不能重复
     edge_counter = Counter(edge.id for edge in dsl.edges)
@@ -188,8 +224,8 @@ def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
     )
     ## 校验 condition 节点的所有分支
     _check_condition_edges(dsl.nodes, dsl.edges, parsed_config, errors)
-    ## 校验节点配置中的模板变量引用
-    _check_template_refs(dsl.nodes, reverse_adjacency, errors)
+    ## 校验节点配置中的模板变量引用（含 sys 全局变量与 conversation 会话变量）
+    _check_template_refs(dsl.nodes, reverse_adjacency, conv_var_names, errors)
     ## 校验是否存在死循环（有向图判环，三色 DFS）
     _check_cycle(node_map, adjacency, errors)
 
@@ -453,6 +489,7 @@ def _iter_strings(obj: Any):
 def _check_template_refs(
     nodes: list[GraphNode],
     reverse_adjacency: dict[str, set[str]],
+    conv_var_names: set[str],
     errors: list[ValidationErrorItem],
 ) -> None:
     """
@@ -501,6 +538,28 @@ def _check_template_refs(
                             ValidationErrorItem(
                                 node_id=node.id,
                                 message=f"引用了不存在的系统全局变量: {{{{{ref_node_id}.{_field}}}}}",
+                            )
+                        )
+                    continue
+                # 会话变量（{{conversation.xxx}}）在任意节点均可引用，需校验是否已在画布中声明
+                if ref_node_id == CONVERSATION_NAMESPACE:
+                    top_field = _field.split(".")[0]
+                    if top_field not in conv_var_names:
+                        errors.append(
+                            ValidationErrorItem(
+                                node_id=node.id,
+                                message=f"引用了未定义的会话变量: {{{{{ref_node_id}.{_field}}}}}",
+                            )
+                        )
+                    continue
+                # 默认用户输入变量（{{userinput.query}} / {{startinput.files}} 等）在任意节点均可直接引用
+                if ref_node_id in (USER_INPUT_NAMESPACE, START_INPUT_NAMESPACE):
+                    top_field = _field.split(".")[0]
+                    if top_field not in INPUT_BUILTIN_FIELDS:
+                        errors.append(
+                            ValidationErrorItem(
+                                node_id=node.id,
+                                message=f"引用了不存在的输入变量: {{{{{ref_node_id}.{_field}}}}}",
                             )
                         )
                     continue

@@ -4,11 +4,10 @@ import AgentPage from "@/components/pages/agent/AgentPage";
 import Home from "@/components/pages/home/HomePage";
 import Login from "@/components/pages/login/LoginPage";
 import VirtualListPage from "@/demo/memo/VirtualListPageDemo";
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import "./App.css";
 import WorkflowEditorPage from "./components/pages/workflow/WorkflowEditorPage";
 import WorkflowListPage from "./components/pages/workflow/WorkflowListPage";
-import WorkflowRunsPage from "./components/pages/workflow/WorkflowRunsPage";
 import { useAuthStore } from "./stores/authStore";
 
 interface RequireAuthProps {
@@ -28,9 +27,15 @@ function RedirectIfAuth({ children }: RequireAuthProps) {
 }
 
 function App() {
+  const location = useLocation();
+  // 工作流详情工作台（/workflows/:id/...）采用全屏高度布局，不渲染底部 Footer；
+  // 独立 Web 对话入口（/workflows/:id/web）进一步隐藏顶栏 Header，呈现纯净 Dify 风格聊天页。
+  const isWorkflowStudio = /^\/workflows\/[^/]+/.test(location.pathname);
+  const isWorkflowWebApp = /^\/workflows\/[^/]+\/web$/.test(location.pathname);
+
   return (
-    <div className="app-layout">
-      <Header />
+    <div className={isWorkflowStudio ? "app-layout app-layout--fullscreen" : "app-layout"}>
+      {!isWorkflowWebApp && <Header />}
       <main className="app-main">
         <Routes>
           <Route
@@ -73,11 +78,12 @@ function App() {
               </RequireAuth>
             }
           />
+          {/* 参考 Dify 路径式路由：/workflows/:id/workflow | access | logs | monitoring | web */}
           <Route
             path="/workflows/:id"
             element={
               <RequireAuth>
-                <WorkflowEditorPage />
+                <Navigate to="workflow" replace />
               </RequireAuth>
             }
           />
@@ -85,7 +91,15 @@ function App() {
             path="/workflows/:id/runs"
             element={
               <RequireAuth>
-                <WorkflowRunsPage />
+                <Navigate to="../logs" replace />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/workflows/:id/:section"
+            element={
+              <RequireAuth>
+                <WorkflowEditorPage />
               </RequireAuth>
             }
           />
@@ -93,7 +107,7 @@ function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-      <Footer />
+      {!isWorkflowStudio && <Footer />}
     </div>
   );
 }

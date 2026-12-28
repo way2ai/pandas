@@ -755,6 +755,11 @@ async def create_workflow_trigger(
     if body.trigger_type == "webhook":
         plain_secret = f"whsec_{secrets.token_urlsafe(24)}"
         cfg["secret_hash"] = _hash_secret(plain_secret)
+    elif body.trigger_type == "api_key":
+        # 为开放 API 触发器生成一次性明文密钥（仅存哈希 + 前后缀脱敏预览，与 Webhook 同等安全标准）
+        plain_secret = f"app-{secrets.token_urlsafe(24)}"
+        cfg["secret_hash"] = _hash_secret(plain_secret)
+        cfg["key_preview"] = f"{plain_secret[:10]}...{plain_secret[-4:]}"
 
     trigger = WorkflowTrigger(
         id=generate_uuid7(),
@@ -869,6 +874,41 @@ async def delete_workflow_trigger(
 
     await db.delete(trigger)
     await db.commit()
+
+
+async def verify_workflow_api_key(
+    workflow_id: uuid.UUID,
+    raw_api_key: str,
+) -> tuple[uuid.UUID, str]:
+    """
+    校验工作流开放 API 密钥（app-xxx）：
+    按 SHA-256 哈希常量时间比对 workflow_triggers 中已启用的 api_key 记录。
+
+    参数:
+        workflow_id: 目标工作流 UUID
+        raw_api_key: 请求头传入的明文 API 密钥（不含 "Bearer " 前缀）
+
+    返回:
+        (workspace_id, caller_id) 元组；校验失败抛出 BusinessError(401)
+    """
+    provided_hash = _hash_secret(raw_api_key)
+    async with AsyncSessionLocal() as db:
+        rows = (
+            await db.execute(
+                select(WorkflowTrigger).where(
+                    WorkflowTrigger.workflow_id == workflow_id,
+                    WorkflowTrigger.trigger_type == "api_key",
+                    WorkflowTrigger.enabled.is_(True),
+                )
+            )
+        ).scalars().all()
+
+        for trigger in rows:
+            expected_hash = (trigger.config or {}).get("secret_hash")
+            if expected_hash and secrets.compare_digest(provided_hash, expected_hash):
+                return trigger.workspace_id, f"api_key:{trigger.id}"
+
+    raise BusinessError("API 密钥无效或已停用", code=401)
 
 
 async def verify_and_prepare_webhook(

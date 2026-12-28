@@ -28,6 +28,7 @@ from typing import Any
 from langgraph.types import Command
 from sqlalchemy import update
 
+from app.extensions import cache
 from app.extensions.checkpointer import get_checkpointer
 from app.extensions.database import AsyncSessionLocal
 from app.extensions.storage import trace_storage
@@ -161,6 +162,7 @@ async def execute_workflow_run(
     inputs: dict[str, Any],
     sse: SSEStream,
     session_id: str | None = None,
+    conversation_variables: dict[str, Any] | None = None,
     resume_value: dict[str, Any] | None = None,
     is_retry: bool = False,
 ) -> None:
@@ -233,9 +235,36 @@ async def execute_workflow_run(
         elif is_retry:
             graph_input = None
         else:
-            # 预置系统全局变量到 node_outputs["sys"]：
-            # 1. 所有节点的 {{sys.workflow_id}} / {{sys.session_id}} / {{sys.workflow_run_id}}
-            #    可直接复用现有 template.py 渲染逻辑，无需改造每个节点；
+            # 合并会话变量（优先级：DSL 默认值 < Redis 已持久化会话值 < 本次请求传入值）
+            # 若存在 session_id，则将合并结果写回 Redis，保证同一会话后续轮次自动生效！
+            merged_conv: dict[str, Any] = {
+                cv.name: cv.default_value for cv in dsl.conversation_variables
+            }
+            if session_id:
+                persisted_conv = await cache.get_workflow_conversation_vars(
+                    str(workspace_id), str(workflow_id), session_id
+                )
+                merged_conv.update(persisted_conv)
+            if conversation_variables:
+                for k, v in conversation_variables.items():
+                    if v is not None:
+                        merged_conv[k] = v
+            if session_id and merged_conv:
+                await cache.set_workflow_conversation_vars(
+                    str(workspace_id), str(workflow_id), session_id, merged_conv
+                )
+
+            # 构造默认用户输入命名空间（同时暴露 userinput.query / startinput.files）
+            builtin_input = {
+                "query": inputs.get("query") if inputs.get("query") is not None else "",
+                "files": inputs.get("files")
+                if isinstance(inputs.get("files"), list)
+                else [],
+            }
+
+            # 预置系统全局变量、会话变量与默认用户输入变量：
+            # 1. 所有节点的 {{sys.*}} / {{conversation.*}} / {{userinput.query}} / {{startinput.files}}
+            #    可直接复用 template.py 渲染逻辑；
             # 2. 存入 state 后会自动随 LangGraph Checkpointer 持久化，人工审批恢复/失败重试时仍可读取。
             graph_input = {
                 "inputs": inputs,
@@ -244,7 +273,10 @@ async def execute_workflow_run(
                         "workflow_id": str(workflow_id),
                         "session_id": session_id or "",
                         "workflow_run_id": run_id_str,
-                    }
+                    },
+                    "conversation": merged_conv,
+                    "userinput": builtin_input,
+                    "startinput": builtin_input,
                 },
                 "step_count": 0,
                 "final_output": {},
@@ -280,10 +312,12 @@ async def execute_workflow_run(
             await sse.emit("human_interrupt", {"run_id": run_id_str, **payload})
             return
 
-        # 3. 汇总耗时与最终输出（如果没有 end 节点导致 final_output 为空，则兜底返回业务节点输出，过滤内置 sys）
+        # 3. 汇总耗时与最终输出（如果没有 end 节点导致 final_output 为空，则兜底返回业务节点输出，过滤内置命名空间）
         duration_ms = int((time.perf_counter() - t0) * 1000)
         final_outputs = final_state["final_output"] or {
-            k: v for k, v in final_state["node_outputs"].items() if k != "sys"
+            k: v
+            for k, v in final_state["node_outputs"].items()
+            if k not in ("sys", "conversation", "userinput", "startinput")
         }
 
         # 4. 敏感头脱敏后，用线程池异步落盘 Trace JSON（不阻塞主事件循环）

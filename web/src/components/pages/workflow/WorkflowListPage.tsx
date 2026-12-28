@@ -104,7 +104,7 @@ export default function WorkflowListPage() {
     4. 新建工作流弹窗（showModal && ...）：form onSubmit={handleCreate}，包含名称/描述输入框和取消/创建按钮
     */
 
-    <div className="mx-auto max-w-5xl p-6 space-y-6">
+    <div className="mx-auto w-full max-w-5xl p-6 space-y-6">
       {/* 1. 顶部栏：标题 + 配额 Badge + 新建按钮 */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">

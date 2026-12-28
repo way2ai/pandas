@@ -17,6 +17,8 @@
 
     // 设置默认的前端开发环境
     "[typescript][typescriptreact]": { // 设置 typescript 和 typescriptreact 文件的开发环境
+        "editor.tabSize": 2,
+        "editor.detectIndentation": false,
         "editor.defaultFormatter": "oxc.oxc-vscode", // 使用 oxc-vscode 作为默认格式化工具
         "editor.formatOnSave": true, // 保存时自动格式化
         "editor.codeActionsOnSave": { // 保存时自动执行代码操作

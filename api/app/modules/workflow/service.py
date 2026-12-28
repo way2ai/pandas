@@ -53,6 +53,7 @@ from .schemas import (
     WorkflowTriggerCreatedResult,
     WorkflowTriggerCreateRequest,
     WorkflowTriggerItem,
+    WorkflowTriggerUpdateRequest,
     WorkflowVersionInfo,
 )
 
@@ -815,6 +816,59 @@ async def list_workflow_triggers(
             )
         )
     return items
+
+
+async def update_workflow_trigger(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    trigger_id: uuid.UUID,
+    body: WorkflowTriggerUpdateRequest,
+) -> WorkflowTriggerItem:
+    """启用或停用指定外部触发器（校验三元组防 IDOR 越权）"""
+    stmt = select(WorkflowTrigger).where(
+        WorkflowTrigger.id == trigger_id,
+        WorkflowTrigger.workflow_id == workflow_id,
+        WorkflowTrigger.workspace_id == workspace_id,
+    )
+    trigger = (await db.execute(stmt)).scalar_one_or_none()
+    if trigger is None:
+        raise BusinessError("触发器不存在", code=404)
+
+    trigger.enabled = body.enabled
+    await db.commit()
+    await db.refresh(trigger)
+
+    safe_cfg = {k: v for k, v in (trigger.config or {}).items() if k != "secret_hash"}
+    return WorkflowTriggerItem(
+        id=trigger.id,
+        workflow_id=trigger.workflow_id,
+        trigger_type=trigger.trigger_type,
+        enabled=trigger.enabled,
+        config=safe_cfg,
+        created_at=trigger.created_at,
+        updated_at=trigger.updated_at,
+    )
+
+
+async def delete_workflow_trigger(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    trigger_id: uuid.UUID,
+) -> None:
+    """删除指定外部触发器（校验三元组防 IDOR 越权）"""
+    stmt = select(WorkflowTrigger).where(
+        WorkflowTrigger.id == trigger_id,
+        WorkflowTrigger.workflow_id == workflow_id,
+        WorkflowTrigger.workspace_id == workspace_id,
+    )
+    trigger = (await db.execute(stmt)).scalar_one_or_none()
+    if trigger is None:
+        raise BusinessError("触发器不存在", code=404)
+
+    await db.delete(trigger)
+    await db.commit()
 
 
 async def verify_and_prepare_webhook(

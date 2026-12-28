@@ -160,6 +160,7 @@ async def execute_workflow_run(
     dsl: GraphDSL,
     inputs: dict[str, Any],
     sse: SSEStream,
+    session_id: str | None = None,
     resume_value: dict[str, Any] | None = None,
     is_retry: bool = False,
 ) -> None:
@@ -232,9 +233,19 @@ async def execute_workflow_run(
         elif is_retry:
             graph_input = None
         else:
+            # 预置系统全局变量到 node_outputs["sys"]：
+            # 1. 所有节点的 {{sys.workflow_id}} / {{sys.session_id}} / {{sys.workflow_run_id}}
+            #    可直接复用现有 template.py 渲染逻辑，无需改造每个节点；
+            # 2. 存入 state 后会自动随 LangGraph Checkpointer 持久化，人工审批恢复/失败重试时仍可读取。
             graph_input = {
                 "inputs": inputs,
-                "node_outputs": {},
+                "node_outputs": {
+                    "sys": {
+                        "workflow_id": str(workflow_id),
+                        "session_id": session_id or "",
+                        "workflow_run_id": run_id_str,
+                    }
+                },
                 "step_count": 0,
                 "final_output": {},
             }
@@ -269,9 +280,11 @@ async def execute_workflow_run(
             await sse.emit("human_interrupt", {"run_id": run_id_str, **payload})
             return
 
-        # 3. 汇总耗时与最终输出（如果没有 end 节点导致 final_output 为空，则兜底返回 node_outputs）
+        # 3. 汇总耗时与最终输出（如果没有 end 节点导致 final_output 为空，则兜底返回业务节点输出，过滤内置 sys）
         duration_ms = int((time.perf_counter() - t0) * 1000)
-        final_outputs = final_state["final_output"] or final_state["node_outputs"]
+        final_outputs = final_state["final_output"] or {
+            k: v for k, v in final_state["node_outputs"].items() if k != "sys"
+        }
 
         # 4. 敏感头脱敏后，用线程池异步落盘 Trace JSON（不阻塞主事件循环）
         await asyncio.to_thread(

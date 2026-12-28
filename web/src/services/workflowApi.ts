@@ -177,4 +177,8 @@ export const workflowApi = {
     workflowId: string,
     data: { trigger_type?: "webhook" | "cron" | "email" | "api_key"; enabled?: boolean; config?: Record<string, unknown> },
   ) => http.post<WorkflowTriggerCreatedResult>(`/workflows/${workflowId}/triggers`, data),
+  updateTrigger: (workflowId: string, triggerId: string, enabled: boolean) =>
+    http.patch<WorkflowTriggerItem>(`/workflows/${workflowId}/triggers/${triggerId}`, { enabled }),
+  deleteTrigger: (workflowId: string, triggerId: string) =>
+    http.delete<null>(`/workflows/${workflowId}/triggers/${triggerId}`),
 };

@@ -185,3 +185,9 @@ class WorkflowTriggerCreatedResult(WorkflowTriggerItem):
     # 仅创建 Webhook 时明文返回一次密钥，数据库里只存 SHA-256 哈希！
     webhook_secret: str | None = None
     webhook_url: str | None = None
+
+
+class WorkflowTriggerUpdateRequest(BaseModel):
+    """更新触发器启用状态请求体（PATCH /workflows/{id}/triggers/{trigger_id}）"""
+
+    enabled: bool

@@ -32,6 +32,7 @@ from app.modules.workflow.schemas import (
     WorkflowRunFeedbackRequest,
     WorkflowRunRequest,
     WorkflowTriggerCreateRequest,
+    WorkflowTriggerUpdateRequest,
     WorkflowUpdateRequest,
     WorkflowValidateRequest,
 )
@@ -269,6 +270,7 @@ async def run_workflow(
             dsl=dsl,
             inputs=body.inputs,
             sse=sse,
+            session_id=body.session_id,
         )
     )
     register_active_task(run_id, task)
@@ -510,6 +512,42 @@ async def list_workflow_triggers(
         db, workspace_id=ctx.workspace_id, workflow_id=workflow_id
     )
     return ok([item.model_dump(mode="json") for item in items])
+
+
+@router.patch("/{workflow_id}/triggers/{trigger_id}")
+async def update_workflow_trigger(
+    workflow_id: uuid.UUID,
+    trigger_id: uuid.UUID,
+    body: WorkflowTriggerUpdateRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+):
+    """启用或停用指定外部触发器"""
+    result = await service.update_workflow_trigger(
+        db,
+        workspace_id=ctx.workspace_id,
+        workflow_id=workflow_id,
+        trigger_id=trigger_id,
+        body=body,
+    )
+    return ok(result.model_dump(mode="json"))
+
+
+@router.delete("/{workflow_id}/triggers/{trigger_id}")
+async def delete_workflow_trigger(
+    workflow_id: uuid.UUID,
+    trigger_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+):
+    """删除指定外部触发器"""
+    await service.delete_workflow_trigger(
+        db,
+        workspace_id=ctx.workspace_id,
+        workflow_id=workflow_id,
+        trigger_id=trigger_id,
+    )
+    return ok(None, message="触发器已删除")
 
 
 @hooks_router.post("/{trigger_id}")

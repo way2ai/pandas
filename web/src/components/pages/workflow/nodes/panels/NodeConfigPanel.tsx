@@ -1,11 +1,12 @@
 // 右侧节点配置面板 NodeConfigPanel.tsx
 // 设计思想：用 selectedNodeId 驱动右侧面板
-// 没选中节点时返回 null（画布全屏展开）；
-// 选中任意节点时，顶部展示通用的 节点名称 + 节点 ID + 删除按钮，下方根据 node.type 渲染对应的专属配置表单，每次输入都调 updateNodeConfig(node.id, { ... }) 实时写回 Store。
+// 1. 顶部展示节点类型 + 功能说明问号图标 + 节点 ID + 删除/关闭按钮；
+// 2. 中间根据 node.type 渲染专属配置表单（所有支持变量引用的字段统一接入 VariableTemplateField，输入 "/" 弹出变量下拉框）；
+// 3. 底部统一展示当前节点的「输出变量（Output）」清单（固定变量带问号说明 + 一键复制引用模板），
+//    Start 节点额外展示只读的「系统全局变量（sys）」清单。
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { useWorkflowEditorStore } from "@/stores/workflowEditorStore";
 import type {
   ConditionNodeConfig,
@@ -14,8 +15,19 @@ import type {
   HumanNodeConfig,
   LlmNodeConfig,
   StartNodeConfig,
+  WorkflowNodeType,
 } from "@/types/workflow";
-import { Trash2, X } from "lucide-react";
+import { Check, Copy, Trash2, X } from "lucide-react";
+import { useState } from "react";
+import {
+  getNodeOutputFields,
+  NODE_TYPE_META,
+  SYSTEM_GLOBAL_VARIABLES,
+  SYSTEM_NAMESPACE,
+  type VariableFieldMeta,
+} from "../../nodeMetadata";
+import { HelpTooltip } from "./HelpTooltip";
+import { VariableTemplateField } from "./VariableTemplateField";
 
 export function NodeConfigPanel() {
   const { nodes, selectedNodeId, selectNode, updateNodeLabel, updateNodeConfig, deleteNode } =
@@ -25,15 +37,34 @@ export function NodeConfigPanel() {
   const node = nodes.find((n) => n.id === selectedNodeId);
   if (!node) return null;
 
+  const nodeType = (node.type ?? "llm") as WorkflowNodeType;
+  const nodeMeta = NODE_TYPE_META[nodeType];
+  const outputFields = getNodeOutputFields(node);
+
   // 快捷更新辅助函数：把 node.id 闭包进来，子表单只需传局部字段 patch
   const patchConfig = (patch: Record<string, unknown>) => updateNodeConfig(node.id, patch);
 
   return (
-    <aside className="w-80 shrink-0 overflow-y-auto border-l bg-background p-4 space-y-4">
-      {/* 面板头部：类型标识 + 删除/关闭按钮 */}
+    <aside className="w-84 shrink-0 overflow-y-auto border-l bg-background p-4 space-y-4">
+      {/* 面板头部：节点类型 + 功能说明问号 + 节点 ID + 删除/关闭按钮 */}
       <div className="flex items-center justify-between border-b pb-3">
-        <div>
-          <div className="text-sm font-semibold">节点配置</div>
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-sm font-semibold">
+            <span className={`inline-block h-2 w-2 rounded-full ${nodeMeta.accentDotClass}`} />
+            <span>{nodeMeta.label}节点配置</span>
+            <HelpTooltip
+              title={`${nodeMeta.label}节点说明`}
+              content={
+                <div className="space-y-1.5">
+                  <div>{nodeMeta.summary}</div>
+                  <div className="rounded bg-muted/60 px-2 py-1 text-[11px]">
+                    <span className="font-medium text-foreground">用法：</span>
+                    {nodeMeta.usage}
+                  </div>
+                </div>
+              }
+            />
+          </div>
           <div className="font-mono text-xs text-muted-foreground">{node.id}</div>
         </div>
         <div className="flex items-center gap-1">
@@ -62,10 +93,18 @@ export function NodeConfigPanel() {
 
       {/* 按节点类型动态渲染专属表单 */}
       {node.type === "end" && (
-        <EndConfigForm cfg={node.data.config as unknown as EndNodeConfig} onChange={patchConfig} />
+        <EndConfigForm
+          nodeId={node.id}
+          cfg={node.data.config as unknown as EndNodeConfig}
+          onChange={patchConfig}
+        />
       )}
       {node.type === "llm" && (
-        <LlmConfigForm cfg={node.data.config as unknown as LlmNodeConfig} onChange={patchConfig} />
+        <LlmConfigForm
+          nodeId={node.id}
+          cfg={node.data.config as unknown as LlmNodeConfig}
+          onChange={patchConfig}
+        />
       )}
       {node.type === "start" && (
         <StartConfigForm
@@ -75,52 +114,178 @@ export function NodeConfigPanel() {
       )}
       {node.type === "condition" && (
         <ConditionConfigForm
+          nodeId={node.id}
           cfg={node.data.config as unknown as ConditionNodeConfig}
           onChange={patchConfig}
         />
       )}
       {node.type === "http" && (
         <HttpConfigForm
+          nodeId={node.id}
           cfg={node.data.config as unknown as HttpNodeConfig}
           onChange={patchConfig}
         />
       )}
       {node.type === "human" && (
         <HumanConfigForm
+          nodeId={node.id}
           cfg={node.data.config as unknown as HumanNodeConfig}
           onChange={patchConfig}
+        />
+      )}
+
+      {/* 统一输出变量展示区（参考 Dify：每个节点清晰展示 output 字段、类型与用法问号提示） */}
+      <NodeVariablesSection
+        title="输出变量（Output）"
+        helpTitle="节点输出变量说明"
+        helpContent={
+          nodeType === "start"
+            ? "开始节点会将上方配置的入参原样透传输出；下游节点可通过输入 '/' 快速引用。"
+            : "本节点执行完成后会固定输出以下字段；下游节点在输入框中键入 '/' 即可直接选择引用。"
+        }
+        namespace={node.id}
+        fields={outputFields}
+        emptyText={
+          nodeType === "start"
+            ? "尚未添加入参，点击上方「+ 添加入参」后下游即可引用"
+            : "当前节点暂无输出变量"
+        }
+      />
+
+      {/* Start 节点额外展示系统全局变量（参考 Dify Start 节点的 sys.* 区块） */}
+      {node.type === "start" && (
+        <NodeVariablesSection
+          title="系统全局变量（sys）"
+          helpTitle="系统全局变量说明"
+          helpContent="工作流运行时由引擎自动注入的只读全局变量，任意下游节点均可输入 '/' 选择引用（无需额外配置）。"
+          namespace={SYSTEM_NAMESPACE}
+          fields={SYSTEM_GLOBAL_VARIABLES}
         />
       )}
     </aside>
   );
 }
 
-// 示范 1：End 节点表单（极简，支持 {{node_id.field}} 变量模板）
-function EndConfigForm({
-  cfg,
-  onChange,
+/**
+ * 可复用的「变量清单」展示区块（同时用于节点 Output 与系统全局变量 sys）。
+ * - 固定变量旁显示问号图标，悬浮展示含义与用法；
+ * - 支持一键复制 "{{namespace.field}}" 到剪贴板。
+ */
+function NodeVariablesSection({
+  title,
+  helpTitle,
+  helpContent,
+  namespace,
+  fields,
+  emptyText,
 }: {
-  cfg: EndNodeConfig;
-  onChange: (patch: Record<string, unknown>) => void;
+  title: string;
+  helpTitle: string;
+  helpContent: string;
+  namespace: string;
+  fields: VariableFieldMeta[];
+  emptyText?: string;
 }) {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const handleCopy = (template: string) => {
+    void navigator.clipboard?.writeText(template);
+    setCopiedKey(template);
+    window.setTimeout(() => {
+      setCopiedKey((prev) => (prev === template ? null : prev));
+    }, 1200);
+  };
+
   return (
-    <div className="space-y-1.5">
-      <Label>最终输出模板（支持 {"{{node_id.field}}"}）</Label>
-      <Textarea
-        rows={5}
-        placeholder="例如：总结结果：{{llm_1.text}}"
-        value={cfg.out_text ?? ""}
-        onChange={(e) => onChange({ out_text: e.target.value })}
-      />
+    <div className="space-y-2 border-t pt-3">
+      <div className="flex items-center gap-1.5">
+        <span className="text-xs font-semibold text-foreground">{title}</span>
+        <HelpTooltip title={helpTitle} content={helpContent} />
+      </div>
+
+      {fields.length === 0 ? (
+        <div className="rounded-md border border-dashed px-2.5 py-2 text-[11px] text-muted-foreground">
+          {emptyText}
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {fields.map((field) => {
+            const template = `{{${namespace}.${field.name}}}`;
+            const isCopied = copiedKey === template;
+            return (
+              <div
+                key={field.name}
+                className="flex items-center justify-between gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs"
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-mono text-[11px] font-medium text-foreground">
+                    {field.name}
+                  </span>
+                  {field.isFixed && (
+                    <HelpTooltip
+                      title={`${template} · ${field.type}`}
+                      content={field.description}
+                      iconClassName="h-3.5 w-3.5"
+                    />
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground border">
+                    {field.type}
+                  </span>
+                  <button
+                    type="button"
+                    title={`复制引用：${template}`}
+                    onClick={() => handleCopy(template)}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    {isCopied ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
-// 示范 2：LLM 节点表单（演示嵌套对象 model_params 的不可变更新）
-function LlmConfigForm({
+// 1. End 节点表单（支持输入 "/" 自动弹出变量下拉框）
+function EndConfigForm({
+  nodeId,
   cfg,
   onChange,
 }: {
+  nodeId: string;
+  cfg: EndNodeConfig;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <VariableTemplateField
+      nodeId={nodeId}
+      multiline
+      rows={5}
+      label="最终输出模板"
+      placeholder="输入 / 选择上游变量，例如：总结结果：{{llm_1.text}}"
+      value={cfg.out_text ?? ""}
+      onChange={(val) => onChange({ out_text: val })}
+    />
+  );
+}
+
+// 2. LLM 节点表单（System Prompt 与 User Prompt 均支持 "/" 选变量）
+function LlmConfigForm({
+  nodeId,
+  cfg,
+  onChange,
+}: {
+  nodeId: string;
   cfg: LlmNodeConfig;
   onChange: (patch: Record<string, unknown>) => void;
 }) {
@@ -149,22 +314,24 @@ function LlmConfigForm({
           }
         />
       </div>
-      <div className="space-y-1.5">
-        <Label>System Prompt</Label>
-        <Textarea
-          rows={3}
-          value={cfg.system_prompt ?? ""}
-          onChange={(e) => onChange({ system_prompt: e.target.value })}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label>User Prompt *（支持 {"{{node_id.field}}"}）</Label>
-        <Textarea
-          rows={4}
-          value={cfg.user_prompt ?? ""}
-          onChange={(e) => onChange({ user_prompt: e.target.value })}
-        />
-      </div>
+      <VariableTemplateField
+        nodeId={nodeId}
+        multiline
+        rows={3}
+        label="System Prompt"
+        placeholder="输入 / 可快速插入变量..."
+        value={cfg.system_prompt ?? ""}
+        onChange={(val) => onChange({ system_prompt: val })}
+      />
+      <VariableTemplateField
+        nodeId={nodeId}
+        multiline
+        rows={4}
+        label="User Prompt *"
+        placeholder="输入 / 可快速插入上游变量或系统变量..."
+        value={cfg.user_prompt ?? ""}
+        onChange={(val) => onChange({ user_prompt: val })}
+      />
     </div>
   );
 }
@@ -211,6 +378,8 @@ function StartConfigForm({
               <option value="string">string</option>
               <option value="number">number</option>
               <option value="boolean">boolean</option>
+              <option value="object">object</option>
+              <option value="array">array</option>
             </select>
             <label className="flex items-center gap-1">
               <input
@@ -240,11 +409,13 @@ function StartConfigForm({
   );
 }
 
-// 4. Condition 节点表单：增删改分支（改 handle_id 时左侧画布上的出口桩会实时同步！）
+// 4. Condition 节点表单：增删改分支（变量与比较值均支持 "/" 下拉选变量）
 function ConditionConfigForm({
+  nodeId,
   cfg,
   onChange,
 }: {
+  nodeId: string;
   cfg: ConditionNodeConfig;
   onChange: (patch: Record<string, unknown>) => void;
 }) {
@@ -277,10 +448,11 @@ function ConditionConfigForm({
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </div>
-            <Input
-              placeholder="变量，如 {{start_1.score}}"
+            <VariableTemplateField
+              nodeId={nodeId}
+              placeholder="输入 / 选变量，如 {{start_1.score}}"
               value={rule.variable}
-              onChange={(e) => updateFirstRule({ variable: e.target.value })}
+              onChange={(val) => updateFirstRule({ variable: val })}
             />
             <div className="flex gap-1.5">
               <select
@@ -298,11 +470,14 @@ function ConditionConfigForm({
                 <option value="is_empty">为空</option>
                 <option value="not_empty">非空</option>
               </select>
-              <Input
-                placeholder="比较值"
-                value={String(rule.value ?? "")}
-                onChange={(e) => updateFirstRule({ value: e.target.value })}
-              />
+              <div className="min-w-0 flex-1">
+                <VariableTemplateField
+                  nodeId={nodeId}
+                  placeholder="比较值（支持 / 选变量）"
+                  value={String(rule.value ?? "")}
+                  onChange={(val) => updateFirstRule({ value: val })}
+                />
+              </div>
             </div>
           </div>
         );
@@ -331,33 +506,41 @@ function ConditionConfigForm({
   );
 }
 
-// 5. HTTP 节点表单
+// 5. HTTP 节点表单（URL 与请求体内容均支持 "/" 选变量）
 function HttpConfigForm({
+  nodeId,
   cfg,
   onChange,
 }: {
+  nodeId: string;
   cfg: HttpNodeConfig;
   onChange: (patch: Record<string, unknown>) => void;
 }) {
   return (
     <div className="space-y-3">
-      <div className="flex gap-2">
-        <select
-          className="rounded-md border px-2 py-1.5 text-sm"
-          value={cfg.method ?? "GET"}
-          onChange={(e) => onChange({ method: e.target.value })}
-        >
-          {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <Input
-          placeholder="https://api.example.com"
-          value={cfg.url ?? ""}
-          onChange={(e) => onChange({ url: e.target.value })}
-        />
+      <div className="space-y-1.5">
+        <Label>请求方法与 URL</Label>
+        <div className="flex gap-2">
+          <select
+            className="rounded-md border px-2 py-1.5 text-sm"
+            value={cfg.method ?? "GET"}
+            onChange={(e) => onChange({ method: e.target.value })}
+          >
+            {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <div className="min-w-0 flex-1">
+            <VariableTemplateField
+              nodeId={nodeId}
+              placeholder="https://api.example.com（输入 / 插入变量）"
+              value={cfg.url ?? ""}
+              onChange={(val) => onChange({ url: val })}
+            />
+          </div>
+        </div>
       </div>
       <div className="space-y-1.5">
         <Label>超时时间（秒，1~120）</Label>
@@ -384,49 +567,50 @@ function HttpConfigForm({
         </select>
       </div>
       {cfg.body_type !== "none" && (
-        <div className="space-y-1.5">
-          <Label>请求体内容</Label>
-          <Textarea
-            rows={4}
-            placeholder='{"key": "{{start_1.query}}"}'
-            value={
-              typeof cfg.body === "string" ? cfg.body : JSON.stringify(cfg.body ?? "", null, 2)
-            }
-            onChange={(e) => onChange({ body: e.target.value })}
-          />
-        </div>
+        <VariableTemplateField
+          nodeId={nodeId}
+          multiline
+          rows={4}
+          label="请求体内容"
+          placeholder='{"run_id": "{{sys.workflow_run_id}}", "query": "{{start_1.query}}"}'
+          value={
+            typeof cfg.body === "string" ? cfg.body : JSON.stringify(cfg.body ?? "", null, 2)
+          }
+          onChange={(val) => onChange({ body: val })}
+        />
       )}
     </div>
   );
 }
 
-// 6. Human 人工审批节点表单
+// 6. Human 人工审批节点表单（标题与提示文案均支持 "/" 选变量）
 function HumanConfigForm({
+  nodeId,
   cfg,
   onChange,
 }: {
+  nodeId: string;
   cfg: HumanNodeConfig;
   onChange: (patch: Record<string, unknown>) => void;
 }) {
   return (
     <div className="space-y-3">
-      <div className="space-y-1.5">
-        <Label>审批标题</Label>
-        <Input
-          placeholder="例如：上线发布审批"
-          value={cfg.title ?? "人工审批"}
-          onChange={(e) => onChange({ title: e.target.value })}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label>审批提示文案（支持 {"{{node_id.field}}"}）</Label>
-        <Textarea
-          rows={4}
-          placeholder="例如：请确认是否发布 {{start_1.topic}}？"
-          value={cfg.prompt ?? ""}
-          onChange={(e) => onChange({ prompt: e.target.value })}
-        />
-      </div>
+      <VariableTemplateField
+        nodeId={nodeId}
+        label="审批标题"
+        placeholder="例如：上线发布审批（输入 / 插入变量）"
+        value={cfg.title ?? "人工审批"}
+        onChange={(val) => onChange({ title: val })}
+      />
+      <VariableTemplateField
+        nodeId={nodeId}
+        multiline
+        rows={4}
+        label="审批提示文案"
+        placeholder="输入 / 选择变量，例如：请确认是否发布 {{start_1.topic}}？"
+        value={cfg.prompt ?? ""}
+        onChange={(val) => onChange({ prompt: val })}
+      />
     </div>
   );
 }

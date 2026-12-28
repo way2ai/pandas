@@ -103,6 +103,13 @@ NODE_CONFIG_SCHEMAS: dict[str, type[BaseModel]] = {
 # 匹配形如 {{start_1.query}} 或 {{ llm_1.usage.total_tokens }}，括号 () 表示捕获分组
 TEMPLATE_REF_PATTERN = re.compile(r"\{\{\s*([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_.-]+)\s*\}\}")
 
+# 系统内置全局变量命名空间（保留关键字，禁止作为普通节点 ID）与允许引用的字段集合
+# frozenset 是不可变集合：查找时间复杂度 O(1)，且防止运行期被意外修改
+SYSTEM_NAMESPACE = "sys"
+SYSTEM_GLOBAL_FIELDS: frozenset[str] = frozenset(
+    {"workflow_id", "session_id", "workflow_run_id"}
+)
+
 
 def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
     """
@@ -132,9 +139,16 @@ def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
             )
         return WorkflowValidateResult(valid=False, errors=errors)
 
-    # node.id 不能重复
+    # node.id 不能重复，也不能占用系统保留命名空间 sys
     node_map: dict[str, GraphNode] = {}
     for node in dsl.nodes:
+        if node.id == SYSTEM_NAMESPACE:
+            errors.append(
+                ValidationErrorItem(
+                    node_id=node.id,
+                    message=f"节点 ID 不能使用系统保留关键字：{SYSTEM_NAMESPACE}",
+                )
+            )
         if node.id in node_map:
             errors.append(
                 ValidationErrorItem(node_id=node.id, message=f"节点 ID 重复：{node.id}")
@@ -478,8 +492,18 @@ def _check_template_refs(
         node_upstream_ids = _get_upstream_node_ids(node.id)
 
         for text in _iter_strings(node.data.config):
-            # findall 返回所有匹配到的元组列表，例如 [("start_1", "query"), ("llm_1", "text")]
+            # findall 返回所有匹配到的元组列表，例如 [("start_1", "query"), ("sys", "workflow_id")]
             for ref_node_id, _field in TEMPLATE_REF_PATTERN.findall(text):
+                # 系统全局变量（{{sys.workflow_id}} 等）在任意节点均可引用，只需校验字段名是否合法
+                if ref_node_id == SYSTEM_NAMESPACE:
+                    if _field not in SYSTEM_GLOBAL_FIELDS:
+                        errors.append(
+                            ValidationErrorItem(
+                                node_id=node.id,
+                                message=f"引用了不存在的系统全局变量: {{{{{ref_node_id}.{_field}}}}}",
+                            )
+                        )
+                    continue
                 if ref_node_id == node.id:
                     errors.append(
                         ValidationErrorItem(

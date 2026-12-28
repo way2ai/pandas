@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { workflowApi } from "@/services/workflowApi";
 import type { WorkflowTriggerCreatedResult, WorkflowTriggerItem } from "@/types/workflow";
-import { Check, Copy, Plus, Webhook } from "lucide-react";
+import { Check, Copy, Plus, Power, Trash2, Webhook } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 interface TriggersDialogProps {
@@ -72,6 +72,30 @@ export function TriggersDialog({ workflowId, open, onOpenChange }: TriggersDialo
     await navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  // 切换触发器启用 / 停用状态
+  const handleToggleEnabled = async (trigger: WorkflowTriggerItem) => {
+    setError(null);
+    try {
+      const updated = await workflowApi.updateTrigger(workflowId, trigger.id, !trigger.enabled);
+      setTriggers((prev) => prev.map((t) => (t.id === trigger.id ? updated : t)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "更新触发器状态失败");
+    }
+  };
+
+  // 删除触发器（若正好是刚新建的，也同步收起一次性密钥卡片）
+  const handleDeleteTrigger = async (trigger: WorkflowTriggerItem) => {
+    if (!window.confirm("确定要删除这个触发器吗？删除后外部 Webhook 调用将立即失效。")) return;
+    setError(null);
+    try {
+      await workflowApi.deleteTrigger(workflowId, trigger.id);
+      setTriggers((prev) => prev.filter((t) => t.id !== trigger.id));
+      if (newlyCreated?.id === trigger.id) setNewlyCreated(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除触发器失败");
+    }
   };
 
   const fullWebhookUrl = newlyCreated?.webhook_url
@@ -193,18 +217,39 @@ export function TriggersDialog({ workflowId, open, onOpenChange }: TriggersDialo
                         {hookUrl}
                       </div>
                     </div>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-7 w-7 shrink-0"
-                      onClick={() => void handleCopy(t.id, hookUrl)}
-                    >
-                      {copiedKey === t.id ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                    </Button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        title="复制 Webhook URL"
+                        className="h-7 w-7"
+                        onClick={() => void handleCopy(t.id, hookUrl)}
+                      >
+                        {copiedKey === t.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => void handleToggleEnabled(t)}
+                      >
+                        <Power className="mr-1 h-3 w-3" />
+                        {t.enabled ? "停用" : "启用"}
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        title="删除触发器"
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                        onClick={() => void handleDeleteTrigger(t)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
                 );
               })

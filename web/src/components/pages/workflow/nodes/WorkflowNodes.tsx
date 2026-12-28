@@ -1,17 +1,30 @@
 import type { FlowNode } from "@/stores/workflowEditorStore";
-import type { ConditionNodeConfig } from "@/types/workflow";
+import type { ConditionNodeConfig, StartNodeConfig } from "@/types/workflow";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Bot, Flag, GitBranch, Globe, Play, UserCheck } from "lucide-react";
+import { NODE_TYPE_META, type VariableFieldMeta } from "../nodeMetadata";
 import { BaseNodeCard } from "./BaseNodeCard";
 
-// 1. 开始节点：只有右侧 source 出口，没有左侧 target 入口
+// 1. 开始节点：只有右侧 source 出口，没有左侧 target 入口；输出为配置的入参列表
 export function StartNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
+  const cfg = data.config as unknown as StartNodeConfig;
+  const outputFields: VariableFieldMeta[] = (cfg.variables ?? [])
+    .filter((v) => v.name.trim().length > 0)
+    .map((v) => ({
+      name: v.name.trim(),
+      type: v.type,
+      description: `开始节点自定义入参（${v.required ? "必填" : "可选"}）`,
+      isFixed: false,
+    }));
+
   return (
     <BaseNodeCard
       nodeId={id}
+      nodeType="start"
       title={data.label || "开始"}
       accentClass="bg-emerald-500"
       icon={<Play className="h-3.5 w-3.5" />}
+      outputFields={outputFields}
       selected={selected}
     >
       <Handle type="source" position={Position.Right} className="!h-3 !w-3 !bg-emerald-500" />
@@ -30,9 +43,11 @@ export function ConditionNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   return (
     <BaseNodeCard
       nodeId={id}
+      nodeType="condition"
       title={data.label || "条件分支"}
       accentClass="bg-amber-500"
       icon={<GitBranch className="h-3.5 w-3.5" />}
+      outputFields={NODE_TYPE_META.condition.fixedOutputs}
       selected={selected}
     >
       <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-amber-500" />
@@ -59,9 +74,11 @@ export function LlmNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   return (
     <BaseNodeCard
       nodeId={id}
+      nodeType="llm"
       title={data.label || "大模型"}
       accentClass="bg-indigo-500"
       icon={<Bot className="h-3.5 w-3.5" />}
+      outputFields={NODE_TYPE_META.llm.fixedOutputs}
       selected={selected}
     >
       <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-indigo-500" />
@@ -69,14 +86,17 @@ export function LlmNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
     </BaseNodeCard>
   );
 }
+
 // 4. HttpNodeCard：左侧 target + 右侧 source，图标 <Globe />，配色 "bg-sky-500"
 export function HttpNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   return (
     <BaseNodeCard
       nodeId={id}
+      nodeType="http"
       title={data.label || "Http"}
       accentClass="bg-sky-500"
       icon={<Globe className="h-3.5 w-3.5" />}
+      outputFields={NODE_TYPE_META.http.fixedOutputs}
       selected={selected}
     >
       <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-sky-500" />
@@ -84,14 +104,17 @@ export function HttpNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
     </BaseNodeCard>
   );
 }
+
 // 5. 人工审批节点：左侧 target + 右侧 source，挂起等待审批时变黄
 export function HumanNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   return (
     <BaseNodeCard
       nodeId={id}
+      nodeType="human"
       title={data.label || "人工审批"}
       accentClass="bg-purple-500"
       icon={<UserCheck className="h-3.5 w-3.5" />}
+      outputFields={NODE_TYPE_META.human.fixedOutputs}
       selected={selected}
     >
       <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-purple-500" />
@@ -105,9 +128,11 @@ export function EndNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   return (
     <BaseNodeCard
       nodeId={id}
+      nodeType="end"
       title={data.label || "结束"}
       accentClass="bg-rose-500"
       icon={<Flag className="h-3.5 w-3.5" />}
+      outputFields={NODE_TYPE_META.end.fixedOutputs}
       selected={selected}
     >
       <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-rose-500" />

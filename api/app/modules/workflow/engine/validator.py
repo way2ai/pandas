@@ -346,10 +346,10 @@ def _check_edges_and_reachability(
     adjacency: dict[str, set[str]] = defaultdict(set)
     reverse_adjacency: dict[str, set[str]] = defaultdict(set)
 
-    edges: dict[tuple[str, str, str], GraphEdge] = {}
+    seen_edges: dict[tuple[str, str, str], GraphEdge] = {}
     for edge in edges:
         # souce-target-source_handle 唯一性校验
-        if (edge.source, edge.target, edge.source_handle) in edges:
+        if (edge.source, edge.target, edge.source_handle) in seen_edges:
             errors.append(
                 ValidationErrorItem(
                     edge_id=edge.id,
@@ -357,7 +357,7 @@ def _check_edges_and_reachability(
                 )
             )
             continue
-        edges[(edge.source, edge.target, edge.source_handle)] = edge
+        seen_edges[(edge.source, edge.target, edge.source_handle)] = edge
 
         # 校验边的起点和终点是否真实存在
         if edge.source not in node_map:

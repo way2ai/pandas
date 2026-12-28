@@ -10,6 +10,8 @@ import type {
   WorkflowRunRequest,
   WorkflowSSEEvent,
   WorkflowTraceResult,
+  WorkflowTriggerCreatedResult,
+  WorkflowTriggerItem,
   WorkflowValidateResult,
 } from "@/types/workflow";
 
@@ -168,4 +170,11 @@ export const workflowApi = {
       `/workflows/${workflowId}/publish`,
       changelog ? { changelog } : undefined,
     ),
+  // 外部触发器管理
+  listTriggers: (workflowId: string) =>
+    http.get<WorkflowTriggerItem[]>(`/workflows/${workflowId}/triggers`),
+  createTrigger: (
+    workflowId: string,
+    data: { trigger_type?: "webhook" | "cron" | "email" | "api_key"; enabled?: boolean; config?: Record<string, unknown> },
+  ) => http.post<WorkflowTriggerCreatedResult>(`/workflows/${workflowId}/triggers`, data),
 };

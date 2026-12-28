@@ -6,12 +6,22 @@ import { useWorkflowRunStore } from "@/stores/workflowRunStore";
 import type { WorkflowNodeType } from "@/types/workflow";
 import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowLeft, CheckCircle, History, LayoutGrid, Play, Rocket, Save } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle,
+  History,
+  LayoutGrid,
+  Play,
+  Rocket,
+  Save,
+  Webhook,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { workflowNodeTypes } from "./nodes/WorkflowNodes";
 import { DebugRunPanel } from "./nodes/panels/DebugRunPanel";
 import { NodeConfigPanel } from "./nodes/panels/NodeConfigPanel";
+import { TriggersDialog } from "./nodes/panels/TriggersDialog";
 
 const PALETTE: { type: WorkflowNodeType; label: string }[] = [
   { type: "start", label: "开始" },
@@ -51,6 +61,7 @@ export default function WorkflowEditorPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
+  const [showTriggers, setShowTriggers] = useState(false);
 
   // useMemo 派生带动画状态的边列表：不污染编辑态 edges，只在运行态变化时重新计算
   const displayEdges = useMemo(
@@ -125,6 +136,10 @@ export default function WorkflowEditorPage() {
           {notice && <span className="text-xs text-muted-foreground">{notice}</span>}
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setShowTriggers(true)}>
+            <Webhook className="mr-1 h-4 w-4" />
+            触发器
+          </Button>
           <Button variant="outline" size="sm" onClick={() => navigate(`/workflows/${id}/runs`)}>
             <History className="mr-1 h-4 w-4" />
             运行历史
@@ -218,6 +233,11 @@ export default function WorkflowEditorPage() {
         {/* 右侧抽屉：必须在 flex-1 画布容器外部作为兄弟节点，才能水平并排在右侧！ */}
         {showDebug ? <DebugRunPanel onClose={() => setShowDebug(false)} /> : <NodeConfigPanel />}
       </div>
+
+      {/* 外部触发器管理弹窗（Webhook） */}
+      {id && (
+        <TriggersDialog workflowId={id} open={showTriggers} onOpenChange={setShowTriggers} />
+      )}
     </div>
   );
 }

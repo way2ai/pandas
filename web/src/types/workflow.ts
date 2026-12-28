@@ -264,3 +264,18 @@ export interface WorkflowMetricsResult {
   total_tokens_out: number;
   total_cost_usd: string;
 }
+
+export interface WorkflowTriggerItem {
+  id: string;
+  workflow_id: string;
+  trigger_type: "webhook" | "cron" | "email" | "api_key";
+  enabled: boolean;
+  config: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowTriggerCreatedResult extends WorkflowTriggerItem {
+  webhook_secret: string | null;
+  webhook_url: string | null;
+}

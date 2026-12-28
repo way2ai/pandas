@@ -7,9 +7,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import WorkspaceContext, get_current_workspace
-from app.core.response import ok
+from app.core.response import BusinessError, ok
 from app.extensions.database import get_db
+from app.models.base import generate_uuid7
 from app.modules.workflow import service
+from app.modules.workflow.engine.limiter import workflow_limiter
 from app.modules.workflow.engine.runner import create_run_record, execute_workflow_run
 from app.modules.workflow.engine.sse import SSEStream
 from app.modules.workflow.schemas import (
@@ -210,15 +212,32 @@ async def run_workflow(
         workspace_id=ctx.workspace_id, workflow_id=workflow_id, body=body
     )
 
-    # 2. 独立短事务写入 workflow_runs 初始记录
-    run_id = await create_run_record(
-        workspace_id=ctx.workspace_id,
-        workflow_id=workflow_id,
-        inputs=body.inputs,
-        trigger_type=body.mode,
-        end_user_id=str(ctx.user.id),
-        session_id=body.session_id,
+    # 2. 抢占单工作流 Redis 并发槽位（最多同时 3 个），超限直接 429 快速拒绝，不碰数据库！
+    run_id = generate_uuid7()
+    acquired = await workflow_limiter.acquire(
+        str(ctx.workspace_id), str(workflow_id), str(run_id)
     )
+    if not acquired:
+        raise BusinessError(
+            "该工作流并发已达上限（最多同时运行 3 个），请稍后重试", code=429
+        )
+
+    # 3. 独立短事务写入 workflow_runs 初始记录（若建记录失败，立刻释放刚占的槽位防泄露）
+    try:
+        await create_run_record(
+            run_id=run_id,
+            workspace_id=ctx.workspace_id,
+            workflow_id=workflow_id,
+            inputs=body.inputs,
+            trigger_type=body.mode,
+            end_user_id=str(ctx.user.id),
+            session_id=body.session_id,
+        )
+    except Exception:
+        await workflow_limiter.release(
+            str(ctx.workspace_id), str(workflow_id), str(run_id)
+        )
+        raise
 
     # 3. 创建串行 SSE 队列，并拉起后台协程执行 LangGraph（不阻塞当前路由返回）
     sse = SSEStream()

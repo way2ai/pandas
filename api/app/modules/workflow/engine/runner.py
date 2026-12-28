@@ -32,6 +32,7 @@ from app.extensions.storage import trace_storage
 from app.models.base import generate_uuid7
 from app.models.workflow import WorkflowRun
 from app.modules.workflow.engine.compiler import compile_graph
+from app.modules.workflow.engine.limiter import workflow_limiter
 from app.modules.workflow.engine.nodes import NodeContext
 from app.modules.workflow.engine.sse import SSEStream
 from app.modules.workflow.engine.validator import GraphDSL
@@ -59,6 +60,7 @@ async def create_run_record(
     workspace_id: uuid.UUID,
     workflow_id: uuid.UUID,
     inputs: dict[str, Any],
+    run_id: uuid.UUID | None = None,
     trigger_type: str = "debug",
     end_user_id: str | None = None,
     session_id: str | None = None,
@@ -67,9 +69,9 @@ async def create_run_record(
     独立短事务 1：工作流启动前在 workflow_runs 表插入一条 status='running' 记录。
 
     返回:
-        新建运行实例的 UUID（同时作为 run_id 与 LangGraph thread_id）
+        新建运行实例的 UUID7（同时作为 run_id 与 LangGraph thread_id）
     """
-    run_id = generate_uuid7()
+    run_id = run_id or generate_uuid7()
     async with AsyncSessionLocal() as db:
         run = WorkflowRun(
             id=run_id,
@@ -265,4 +267,6 @@ async def execute_workflow_run(
             },
         )
     finally:
+        # 无论成功 / 失败 / 取消，必定释放 Redis 并发槽位并关闭 SSE 队列
+        await workflow_limiter.release(str(workspace_id), str(workflow_id), run_id_str)
         await sse.close()

@@ -1,3 +1,4 @@
+import asyncio
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
@@ -54,10 +55,29 @@ def _make_node_runner(
                 },
             )
 
+        timeout_sec = float(node.data.config.get("timeout_sec") or 60)
+        max_retries = int(node.data.config.get("retry_count") or 0)
         t0 = time.perf_counter()
         try:
             # 3. 执行节点核心逻辑
-            output = await node_instance.execute(state, ctx)
+            # output = await node_instance.execute(state, ctx)
+
+            async with ctx.node_semaphore:
+                last_exc: Exception | None = None
+                for attempt in range(max_retries + 1):
+                    try:
+                        # 节点级硬超时保护：超过 timeout_sec 自动抛出 TimeoutError
+                        output = await asyncio.wait_for(
+                            node_instance.execute(state, ctx), timeout=timeout_sec
+                        )
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        if attempt < max_retries:
+                            # 指数退避等待：第 1 次等 0.5s，第 2 次等 1.0s，第 3 次等 2.0s，防打爆下游
+                            await asyncio.sleep(0.5 * (2**attempt))
+                        else:
+                            raise last_exc
         except Exception as exc:
             # 节点失败时先推 node_failed 事件，再原样 raise 让 LangGraph 中止流程
             if on_event is not None:

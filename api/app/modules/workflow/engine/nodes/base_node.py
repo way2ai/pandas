@@ -1,8 +1,9 @@
 # ABC (Abstract Base Class) + abstractmethod：Python 的抽象基类语法（类似 TS 的 abstract class）
 # 强制要求所有子类必须实现 execute() 方法，漏写会在实例化时直接报错
+import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.modules.workflow.engine.state import WorkflowState
@@ -20,6 +21,10 @@ class NodeContext:
 
     run_id: str
     on_llm_chunk: LlmChunkCallback | None = None
+    # 协程级信号量：单次运行最多同时执行 5 个并行节点，其余节点自动排队
+    node_semaphore: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(5)
+    )
 
 
 class BaseNode(ABC):

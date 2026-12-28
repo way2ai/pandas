@@ -4,10 +4,17 @@
 
 import asyncio
 import datetime
+import hashlib
+import hmac
+import secrets
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (  # func 用于构造 SQL 聚合函数，如 func.count()
+    String,
+    case,
+    cast,
     func,
     select,
     tuple_,
@@ -21,7 +28,7 @@ from app.core.response import BusinessError
 from app.extensions.database import AsyncSessionLocal
 from app.extensions.storage import trace_storage
 from app.models.base import generate_uuid7
-from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
+from app.models.workflow import Workflow, WorkflowRun, WorkflowTrigger, WorkflowVersion
 from app.modules.workflow.engine.validator import (
     GraphDSL,
     WorkflowValidateResult,
@@ -37,10 +44,15 @@ from app.modules.workflow.schemas import (
 )
 
 from .schemas import (
+    WorkflowMetricsResult,
     WorkflowPublishRequest,
+    WorkflowRunFeedbackRequest,
     WorkflowRunListItem,
     WorkflowRunListResult,
     WorkflowRunRequest,
+    WorkflowTriggerCreatedResult,
+    WorkflowTriggerCreateRequest,
+    WorkflowTriggerItem,
     WorkflowVersionInfo,
 )
 
@@ -323,6 +335,42 @@ async def prepare_workflow_run(
         return GraphDSL.model_validate(target_graph), version_id
 
 
+def _resolve_time_window(
+    time_range: str | None = None,
+    start_date: datetime.date | None = None,
+    end_date: datetime.date | None = None,
+) -> tuple[datetime.datetime | None, datetime.datetime | None]:
+    """
+    解析时间筛选条件：支持 today / 7d / 30d 或自定义日期区间（强制校验跨度 <= 30 天）。
+    """
+    now = datetime.datetime.now(datetime.UTC)
+    if start_date or end_date:
+        if not (start_date and end_date):
+            raise BusinessError(
+                "自定义时间范围必须同时传入 start_date 和 end_date", code=400
+            )
+        if end_date < start_date:
+            raise BusinessError("end_date 不能早于 start_date", code=400)
+        if (end_date - start_date).days > 30:
+            raise BusinessError("自定义统计区间不能超过 30 天", code=400)
+        start_dt = datetime.datetime.combine(
+            start_date, datetime.time.min, tzinfo=datetime.UTC
+        )
+        end_dt = datetime.datetime.combine(
+            end_date, datetime.time.max, tzinfo=datetime.UTC
+        )
+        return start_dt, end_dt
+
+    if time_range == "today":
+        start_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        return start_dt, now
+    if time_range == "7d":
+        return now - datetime.timedelta(days=7), now
+    if time_range == "30d":
+        return now - datetime.timedelta(days=30), now
+    return None, None
+
+
 async def list_workflow_runs(
     db: AsyncSession,
     workspace_id: uuid.UUID,
@@ -330,15 +378,17 @@ async def list_workflow_runs(
     *,
     cursor: str | None = None,
     limit: int = 10,
+    time_range: str | None = None,
     status: str | None = None,
     session_id: str | None = None,
 ) -> WorkflowRunListResult:
     """
-    游标分页查询工作流运行历史（强制上限 max_limit=20，且 defer 跳过大 JSONB 字段）。
+    游标分页查询工作流运行历史（强制上限 max_limit=20，支持 today/7d/30d 筛选，且 defer 跳过大 JSONB 字段）。
     """
     await _get_workflow_or_404(db, workspace_id, workflow_id)
 
     page_size = max(1, min(limit, 20))
+    start_dt, end_dt = _resolve_time_window(time_range=time_range)
 
     stmt = (
         select(WorkflowRun)
@@ -353,6 +403,10 @@ async def list_workflow_runs(
         )
     )
 
+    if start_dt is not None:
+        stmt = stmt.where(WorkflowRun.created_at >= start_dt)
+    if end_dt is not None:
+        stmt = stmt.where(WorkflowRun.created_at <= end_dt)
     if status:
         stmt = stmt.where(WorkflowRun.status == status)
     if session_id:
@@ -579,3 +633,253 @@ async def publish_workflow(
     await db.commit()
     await db.refresh(ver)
     return WorkflowVersionInfo.model_validate(ver)
+
+
+async def submit_run_feedback(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: WorkflowRunFeedbackRequest,
+) -> None:
+    """提交单次运行的用户满意/不满意反馈（防 IDOR 越权校验三元组）"""
+    stmt = select(WorkflowRun).where(
+        WorkflowRun.id == run_id,
+        WorkflowRun.workflow_id == workflow_id,
+        WorkflowRun.workspace_id == workspace_id,
+    )
+    run = (await db.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        raise BusinessError("运行记录不存在", code=404)
+
+    run.feedback = body.feedback
+    run.feedback_comment = body.comment
+    await db.commit()
+
+
+async def get_workflow_metrics(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    *,
+    time_range: str | None = "7d",
+    start_date: datetime.date | None = None,
+    end_date: datetime.date | None = None,
+) -> WorkflowMetricsResult:
+    """
+    5 大监控指标 SQL 聚合查询（全量在 PG 中 COUNT/SUM/AVG 完成，只返回 1 行汇总，绝不拉进内存算！）。
+    """
+    await _get_workflow_or_404(db, workspace_id, workflow_id)
+    start_dt, end_dt = _resolve_time_window(
+        time_range=time_range, start_date=start_date, end_date=end_date
+    )
+
+    session_expr = func.coalesce(WorkflowRun.session_id, cast(WorkflowRun.id, String))
+
+    stmt = select(
+        func.count(WorkflowRun.id).label("total_runs"),
+        func.count(func.distinct(session_expr)).label("total_sessions"),
+        func.count(func.distinct(WorkflowRun.end_user_id)).label("active_users"),
+        func.coalesce(func.avg(WorkflowRun.duration_ms), 0.0).label("avg_duration_ms"),
+        func.coalesce(
+            func.sum(case((WorkflowRun.feedback == "like", 1), else_=0)), 0
+        ).label("like_count"),
+        func.coalesce(
+            func.sum(case((WorkflowRun.feedback == "dislike", 1), else_=0)), 0
+        ).label("dislike_count"),
+        func.coalesce(func.sum(WorkflowRun.total_tokens_in), 0).label(
+            "total_tokens_in"
+        ),
+        func.coalesce(func.sum(WorkflowRun.total_tokens_out), 0).label(
+            "total_tokens_out"
+        ),
+        func.coalesce(func.sum(WorkflowRun.total_cost_usd), Decimal("0")).label(
+            "total_cost_usd"
+        ),
+    ).where(
+        WorkflowRun.workspace_id == workspace_id,
+        WorkflowRun.workflow_id == workflow_id,
+    )
+
+    if start_dt is not None:
+        stmt = stmt.where(WorkflowRun.created_at >= start_dt)
+    if end_dt is not None:
+        stmt = stmt.where(WorkflowRun.created_at <= end_dt)
+
+    row = (await db.execute(stmt)).one()
+    total_runs = int(row.total_runs)
+    total_sessions = int(row.total_sessions)
+    like_count = int(row.like_count)
+    dislike_count = int(row.dislike_count)
+    feedback_total = like_count + dislike_count
+
+    return WorkflowMetricsResult(
+        total_runs=total_runs,
+        total_sessions=total_sessions,
+        active_users=int(row.active_users),
+        avg_turns_per_session=round(total_runs / total_sessions, 2)
+        if total_sessions > 0
+        else 0.0,
+        avg_duration_ms=round(float(row.avg_duration_ms), 1),
+        like_count=like_count,
+        dislike_count=dislike_count,
+        like_rate=round(like_count / feedback_total * 100, 1)
+        if feedback_total > 0
+        else 0.0,
+        dislike_rate=round(dislike_count / feedback_total * 100, 1)
+        if feedback_total > 0
+        else 0.0,
+        total_tokens_in=int(row.total_tokens_in),
+        total_tokens_out=int(row.total_tokens_out),
+        total_cost_usd=Decimal(row.total_cost_usd),
+    )
+
+
+def _hash_secret(secret: str) -> str:
+    """将 Webhook Secret 做 SHA-256 哈希，数据库绝不存明文密钥"""
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+async def create_workflow_trigger(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    body: WorkflowTriggerCreateRequest,
+) -> WorkflowTriggerCreatedResult:
+    """为工作流创建外部触发器（Webhook 自动签发一次性明文 Secret，仅存哈希）"""
+    await _get_workflow_or_404(db, workspace_id, workflow_id)
+
+    cfg = dict(body.config)
+    plain_secret: str | None = None
+    if body.trigger_type == "webhook":
+        plain_secret = f"whsec_{secrets.token_urlsafe(24)}"
+        cfg["secret_hash"] = _hash_secret(plain_secret)
+
+    trigger = WorkflowTrigger(
+        id=generate_uuid7(),
+        workspace_id=workspace_id,
+        workflow_id=workflow_id,
+        trigger_type=body.trigger_type,
+        enabled=body.enabled,
+        config=cfg,
+    )
+    db.add(trigger)
+    await db.commit()
+    await db.refresh(trigger)
+
+    # 返回时剔除内部 secret_hash，仅在本次创建响应里给出一次性明文 webhook_secret
+    safe_cfg = {k: v for k, v in trigger.config.items() if k != "secret_hash"}
+    return WorkflowTriggerCreatedResult(
+        id=trigger.id,
+        workflow_id=trigger.workflow_id,
+        trigger_type=trigger.trigger_type,
+        enabled=trigger.enabled,
+        config=safe_cfg,
+        created_at=trigger.created_at,
+        updated_at=trigger.updated_at,
+        webhook_secret=plain_secret,
+        webhook_url=f"/api/hooks/workflows/{trigger.id}"
+        if body.trigger_type == "webhook"
+        else None,
+    )
+
+
+async def list_workflow_triggers(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+) -> list[WorkflowTriggerItem]:
+    """查询指定工作流的外部触发器列表（脱敏隐藏 secret_hash）"""
+    await _get_workflow_or_404(db, workspace_id, workflow_id)
+    stmt = (
+        select(WorkflowTrigger)
+        .where(
+            WorkflowTrigger.workspace_id == workspace_id,
+            WorkflowTrigger.workflow_id == workflow_id,
+        )
+        .order_by(WorkflowTrigger.created_at.desc())
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    items: list[WorkflowTriggerItem] = []
+    for t in rows:
+        safe_cfg = {k: v for k, v in (t.config or {}).items() if k != "secret_hash"}
+        items.append(
+            WorkflowTriggerItem(
+                id=t.id,
+                workflow_id=t.workflow_id,
+                trigger_type=t.trigger_type,
+                enabled=t.enabled,
+                config=safe_cfg,
+                created_at=t.created_at,
+                updated_at=t.updated_at,
+            )
+        )
+    return items
+
+
+async def verify_and_prepare_webhook(
+    trigger_id: uuid.UUID,
+    raw_body: bytes,
+    provided_secret: str | None,
+    provided_signature: str | None,
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID | None, GraphDSL]:
+    """
+    公开 Webhook 验签 + 加载已发布快照（未发布时降级草稿）：
+    支持 X-Webhook-Secret 直接比对哈希，或 X-Webhook-Signature（HMAC-SHA256）。
+    """
+    async with AsyncSessionLocal() as db:
+        trigger = (
+            await db.execute(
+                select(WorkflowTrigger).where(
+                    WorkflowTrigger.id == trigger_id,
+                    WorkflowTrigger.trigger_type == "webhook",
+                    WorkflowTrigger.enabled.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if trigger is None:
+            raise BusinessError("Webhook 触发器不存在或已停用", code=404)
+
+        expected_hash = (trigger.config or {}).get("secret_hash")
+        if expected_hash:
+            verified = False
+            if provided_secret and secrets.compare_digest(
+                _hash_secret(provided_secret), expected_hash
+            ):
+                verified = True
+            elif provided_signature:
+                # 兼容 HMAC-SHA256(secret_hash, raw_body) 签名校验
+                mac = hmac.new(
+                    expected_hash.encode("utf-8"), raw_body, hashlib.sha256
+                ).hexdigest()
+                if secrets.compare_digest(mac, provided_signature):
+                    verified = True
+            if not verified:
+                raise BusinessError("Webhook 签名或密钥校验失败", code=401)
+
+        wf = await _get_workflow_or_404(db, trigger.workspace_id, trigger.workflow_id)
+        version_id: uuid.UUID | None = None
+        target_graph = wf.draft_graph
+        if wf.published_version_id is not None:
+            ver = (
+                await db.execute(
+                    select(WorkflowVersion).where(
+                        WorkflowVersion.id == wf.published_version_id,
+                        WorkflowVersion.workspace_id == trigger.workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if ver is not None:
+                target_graph = ver.graph_snapshot
+                version_id = ver.id
+
+        validation = validate_graph(target_graph)
+        if not validation.valid:
+            raise BusinessError("目标工作流校验未通过，无法触发", code=400)
+
+        return (
+            trigger.workspace_id,
+            trigger.workflow_id,
+            version_id,
+            GraphDSL.model_validate(target_graph),
+        )

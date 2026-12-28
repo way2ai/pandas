@@ -87,6 +87,8 @@ class WorkflowRunListItem(BaseModel):
     total_cost_usd: Decimal
     duration_ms: int | None
     error_message: str | None
+    feedback: str | None = None
+    feedback_comment: str | None = None
     started_at: datetime.datetime
     finished_at: datetime.datetime | None
     created_at: datetime.datetime
@@ -133,3 +135,53 @@ class WorkflowVersionInfo(BaseModel):
     changelog: str | None
     created_by: uuid.UUID
     created_at: datetime.datetime
+
+
+class WorkflowRunFeedbackRequest(BaseModel):
+    """用户满意度反馈请求体（POST /workflows/{id}/runs/{run_id}/feedback）"""
+
+    feedback: Literal["like", "dislike"]
+    comment: str | None = Field(default=None, max_length=1000)
+
+
+class WorkflowMetricsResult(BaseModel):
+    """5 大监控指标聚合结果（全量 SQL 聚合，绝不拉进 Python 内存算）"""
+
+    total_runs: int
+    total_sessions: int
+    active_users: int
+    avg_turns_per_session: float
+    avg_duration_ms: float
+    like_count: int
+    dislike_count: int
+    like_rate: float
+    dislike_rate: float
+    total_tokens_in: int
+    total_tokens_out: int
+    total_cost_usd: Decimal
+
+
+class WorkflowTriggerCreateRequest(BaseModel):
+    """创建外部触发器请求体（Phase 3：Webhook / Cron / Email / API Key）"""
+
+    trigger_type: Literal["webhook", "cron", "email", "api_key"] = "webhook"
+    enabled: bool = True
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkflowTriggerItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workflow_id: uuid.UUID
+    trigger_type: str
+    enabled: bool
+    config: dict[str, Any]
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+
+
+class WorkflowTriggerCreatedResult(WorkflowTriggerItem):
+    # 仅创建 Webhook 时明文返回一次密钥，数据库里只存 SHA-256 哈希！
+    webhook_secret: str | None = None
+    webhook_url: str | None = None

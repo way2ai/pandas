@@ -4,6 +4,7 @@ import type {
   GraphDSL,
   WorkflowDetail,
   WorkflowListResult,
+  WorkflowMetricsResult,
   WorkflowResumeRequest,
   WorkflowRunListResult,
   WorkflowRunRequest,
@@ -132,17 +133,29 @@ export const workflowApi = {
   // 游标分页查询运行历史（URLSearchParams 自动对 cursor 中的时间/特殊字符做 URL 编码）
   listRuns: (
     workflowId: string,
-    params?: { cursor?: string | null; limit?: number; status?: string },
+    params?: {
+      cursor?: string | null;
+      limit?: number;
+      range?: "today" | "7d" | "30d";
+      status?: string;
+    },
   ) => {
     const qs = new URLSearchParams();
     if (params?.cursor) qs.set("cursor", params.cursor);
     if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.range) qs.set("range", params.range);
     if (params?.status) qs.set("status", params.status);
     const query = qs.toString();
     return http.get<WorkflowRunListResult>(
       `/workflows/${workflowId}/runs${query ? `?${query}` : ""}`,
     );
   },
+  // 提交单次运行的用户满意 / 不满意反馈
+  submitFeedback: (workflowId: string, runId: string, feedback: "like" | "dislike", comment?: string) =>
+    http.post<null>(`/workflows/${workflowId}/runs/${runId}/feedback`, { feedback, comment }),
+  // 查询 5 大监控指标大盘
+  getMetrics: (workflowId: string, range: "today" | "7d" | "30d" = "7d") =>
+    http.get<WorkflowMetricsResult>(`/workflows/${workflowId}/metrics?range=${range}`),
   // 按需拉取单次运行的节点明细轨迹 JSON
   getRunTrace: (workflowId: string, runId: string) =>
     http.get<WorkflowTraceResult>(`/workflows/${workflowId}/runs/${runId}/trace`),

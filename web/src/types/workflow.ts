@@ -223,6 +223,8 @@ export interface WorkflowRunListItem {
   total_tokens_out: number;
   duration_ms: number;
   error_message: string | null;
+  feedback?: "like" | "dislike" | null;
+  feedback_comment?: string | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string | null;
@@ -245,4 +247,20 @@ export interface TraceEventItem {
 export interface WorkflowTraceResult {
   run_id: string;
   events: TraceEventItem[];
+}
+
+// 5 大监控指标大盘（GET /api/workflows/{id}/metrics）
+export interface WorkflowMetricsResult {
+  total_runs: number;
+  total_sessions: number;
+  active_users: number;
+  avg_turns_per_session: number;
+  avg_duration_ms: number;
+  like_count: number;
+  dislike_count: number;
+  like_rate: number;
+  dislike_rate: number;
+  total_tokens_in: number;
+  total_tokens_out: number;
+  total_cost_usd: string;
 }

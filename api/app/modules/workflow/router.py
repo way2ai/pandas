@@ -1,6 +1,7 @@
 import asyncio
+import datetime
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
@@ -11,6 +12,10 @@ from app.core.response import BusinessError, ok
 from app.extensions.database import get_db
 from app.models.base import generate_uuid7
 from app.modules.workflow import service
+from app.modules.workflow.engine.fair_queue import (
+    QueuedWorkflowJob,
+    fair_workflow_queue,
+)
 from app.modules.workflow.engine.limiter import workflow_limiter
 from app.modules.workflow.engine.runner import (
     cancel_active_task,
@@ -24,13 +29,17 @@ from app.modules.workflow.schemas import (
     WorkflowPublishRequest,
     WorkflowResumeRequest,
     WorkflowRetryRequest,
+    WorkflowRunFeedbackRequest,
     WorkflowRunRequest,
+    WorkflowTriggerCreateRequest,
     WorkflowUpdateRequest,
     WorkflowValidateRequest,
 )
 
 # 统一路由前缀 /workflows，加上 main.py 的 /api 后完整路径为 /api/workflows
 router = APIRouter(prefix="/workflows", tags=["workflow"])
+# 公开外部 Webhook 触发路由：/api/hooks/workflows/{trigger_id}
+hooks_router = APIRouter(prefix="/hooks/workflows", tags=["workflow-hooks"])
 
 
 @router.post("")
@@ -179,6 +188,7 @@ async def workflow_runs(
     ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
     cursor: str | None = None,
     limit: int = Query(default=10, ge=1, le=20),
+    time_range: Literal["today", "7d", "30d"] | None = Query(default=None, alias="range"),
     status: str | None = None,
     session_id: str | None = None,
 ):
@@ -188,6 +198,7 @@ async def workflow_runs(
         workflow_id=workflow_id,
         cursor=cursor,
         limit=limit,
+        time_range=time_range,
         status=status,
         session_id=session_id,
     )
@@ -432,3 +443,116 @@ async def publish_workflow(
         body=body,
     )
     return ok(result.model_dump(mode="json"))
+
+
+@router.post("/{workflow_id}/runs/{run_id}/feedback")
+async def submit_run_feedback(
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: WorkflowRunFeedbackRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+):
+    """提交单次运行的用户满意 / 不满意反馈"""
+    await service.submit_run_feedback(
+        db,
+        workspace_id=ctx.workspace_id,
+        workflow_id=workflow_id,
+        run_id=run_id,
+        body=body,
+    )
+    return ok(None, message="反馈已记录")
+
+
+@router.get("/{workflow_id}/metrics")
+async def get_workflow_metrics(
+    workflow_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+    time_range: Literal["today", "7d", "30d"] | None = Query(default="7d", alias="range"),
+    start_date: datetime.date | None = None,
+    end_date: datetime.date | None = None,
+):
+    """查询工作流 5 大监控指标大盘（支持 today / 7d / 30d 或 <=30 天自定义区间）"""
+    result = await service.get_workflow_metrics(
+        db,
+        workspace_id=ctx.workspace_id,
+        workflow_id=workflow_id,
+        time_range=time_range,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    return ok(result.model_dump(mode="json"))
+
+
+@router.post("/{workflow_id}/triggers")
+async def create_workflow_trigger(
+    workflow_id: uuid.UUID,
+    body: WorkflowTriggerCreateRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+):
+    """为工作流创建外部触发器（如 Webhook，仅首次返回明文密钥）"""
+    result = await service.create_workflow_trigger(
+        db, workspace_id=ctx.workspace_id, workflow_id=workflow_id, body=body
+    )
+    return ok(result.model_dump(mode="json"))
+
+
+@router.get("/{workflow_id}/triggers")
+async def list_workflow_triggers(
+    workflow_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: Annotated[WorkspaceContext, Depends(get_current_workspace)],
+):
+    """查询指定工作流的外部触发器列表"""
+    items = await service.list_workflow_triggers(
+        db, workspace_id=ctx.workspace_id, workflow_id=workflow_id
+    )
+    return ok([item.model_dump(mode="json") for item in items])
+
+
+@hooks_router.post("/{trigger_id}")
+async def trigger_workflow_by_webhook(
+    trigger_id: uuid.UUID,
+    request: Request,
+):
+    """
+    公开 Webhook 外部触发入口（验签 -> 投入多租户公平调度队列 -> 立刻返回 run_id）。
+    """
+    raw_body = await request.body()
+    try:
+        payload = await request.json() if raw_body else {}
+    except Exception:
+        payload = {}
+    inputs = payload if isinstance(payload, dict) else {"payload": payload}
+
+    workspace_id, workflow_id, version_id, dsl = (
+        await service.verify_and_prepare_webhook(
+            trigger_id=trigger_id,
+            raw_body=raw_body,
+            provided_secret=request.headers.get("X-Webhook-Secret"),
+            provided_signature=request.headers.get("X-Webhook-Signature"),
+        )
+    )
+
+    # 创建 queued 运行记录并投入多租户公平调度队列（每空间最多排队 10 个，超限 429）
+    run_id = generate_uuid7()
+    queue_size = fair_workflow_queue.enqueue(
+        QueuedWorkflowJob(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            workflow_id=workflow_id,
+            dsl=dsl,
+            inputs=inputs,
+        )
+    )
+    await create_run_record(
+        run_id=run_id,
+        workspace_id=workspace_id,
+        workflow_id=workflow_id,
+        version_id=version_id,
+        inputs=inputs,
+        trigger_type="webhook",
+    )
+    return ok({"run_id": str(run_id), "status": "queued", "queue_position": queue_size})

@@ -4,8 +4,10 @@ import type {
   GraphDSL,
   WorkflowDetail,
   WorkflowListResult,
+  WorkflowRunListResult,
   WorkflowRunRequest,
   WorkflowSSEEvent,
+  WorkflowTraceResult,
   WorkflowValidateResult,
 } from "@/types/workflow";
 
@@ -41,7 +43,15 @@ export async function streamRunWorkflow(
   });
 
   if (!response.ok || !response.body) {
-    throw new Error(`工作流启动失败（HTTP）${response.status}`);
+    throw new Error(`工作流启动失败（HTTP ${response.status}）`);
+  }
+
+  // 关键！后端 BusinessError 返回的是 HTTP 200 + application/json（而非 text/event-stream）
+  // 如果不检查 Content-Type，JSON 报错体会被当成空 SSE 流静默吞掉！
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    const errJson = (await response.json()) as { code?: number; message?: string };
+    throw new Error(errJson.message || "工作流启动失败");
   }
 
   // 2. 获取底层字节流读取器 + UTF-8 解码器
@@ -90,6 +100,21 @@ export const workflowApi = {
       `/workflows/${id}/validate`,
       draftGraph ? { draft_graph: draftGraph } : undefined,
     ),
-  listRuns: () => http.get(``),
-  getRunTrace: () => http.get(``),
+  // 游标分页查询运行历史（URLSearchParams 自动对 cursor 中的时间/特殊字符做 URL 编码）
+  listRuns: (
+    workflowId: string,
+    params?: { cursor?: string | null; limit?: number; status?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.cursor) qs.set("cursor", params.cursor);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.status) qs.set("status", params.status);
+    const query = qs.toString();
+    return http.get<WorkflowRunListResult>(
+      `/workflows/${workflowId}/runs${query ? `?${query}` : ""}`,
+    );
+  },
+  // 按需拉取单次运行的节点明细轨迹 JSON
+  getRunTrace: (workflowId: string, runId: string) =>
+    http.get<WorkflowTraceResult>(`/workflows/${workflowId}/runs/${runId}/trace`),
 };

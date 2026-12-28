@@ -1,0 +1,109 @@
+import type { FlowNode } from "@/stores/workflowEditorStore";
+import type { ConditionNodeConfig } from "@/types/workflow";
+import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Bot, Flag, GitBranch, Globe, Play } from "lucide-react";
+import { BaseNodeCard } from "./BaseNodeCard";
+
+// 1. 开始节点：只有右侧 source 出口，没有左侧 target 入口
+export function StartNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
+  return (
+    <BaseNodeCard
+      nodeId={id}
+      title={data.label || "开始"}
+      accentClass="bg-emerald-500"
+      icon={<Play className="h-3.5 w-3.5" />}
+      selected={selected}
+    >
+      <Handle type="source" position={Position.Right} className="!h-3 !w-3 !bg-emerald-500" />
+    </BaseNodeCard>
+  );
+}
+
+// 2. 条件分支节点：左侧 1 个入口，右侧按 branches + default_handle 动态生成多个带 id 的出口桩！
+export function ConditionNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
+  const cfg = data.config as unknown as ConditionNodeConfig;
+  const handles = [
+    ...(cfg.branches ?? []).map((b) => b.handle_id),
+    cfg.default_handle || "default",
+  ];
+
+  return (
+    <BaseNodeCard
+      nodeId={id}
+      title={data.label || "条件分支"}
+      accentClass="bg-amber-500"
+      icon={<GitBranch className="h-3.5 w-3.5" />}
+      selected={selected}
+    >
+      <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-amber-500" />
+      <div className="mt-2 space-y-1.5">
+        {handles.map((handleId) => (
+          <div key={handleId} className="relative flex items-center justify-end pr-2 text-xs">
+            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">{handleId}</span>
+            {/* 关键：Handle 的 id 必须等于 handleId，连线时 React Flow 会自动填入 edge.sourceHandle！ */}
+            <Handle
+              type="source"
+              position={Position.Right}
+              id={handleId}
+              className="!-right-3 !h-3 !w-3 !bg-amber-500"
+            />
+          </div>
+        ))}
+      </div>
+    </BaseNodeCard>
+  );
+}
+
+// 3. LlmNodeCard：左侧 target + 右侧 source，图标 <Bot />，配色 "bg-indigo-500"
+export function LlmNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
+  return (
+    <BaseNodeCard
+      nodeId={id}
+      title={data.label || "大模型"}
+      accentClass="bg-indigo-500"
+      icon={<Bot className="h-3.5 w-3.5" />}
+      selected={selected}
+    >
+      <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-indigo-500" />
+      <Handle type="source" position={Position.Right} className="!h-3 !w-3 !bg-indigo-500" />
+    </BaseNodeCard>
+  );
+}
+// 4. HttpNodeCard：左侧 target + 右侧 source，图标 <Globe />，配色 "bg-sky-500"
+export function HttpNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
+  return (
+    <BaseNodeCard
+      nodeId={id}
+      title={data.label || "Http"}
+      accentClass="bg-sky-500"
+      icon={<Globe className="h-3.5 w-3.5" />}
+      selected={selected}
+    >
+      <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-sky-500" />
+      <Handle type="source" position={Position.Right} className="!h-3 !w-3 !bg-sky-500" />
+    </BaseNodeCard>
+  );
+}
+// 5. EndNodeCard：只有左侧 target 入口（无右侧出口），图标 <Flag />，配色 "bg-rose-500"
+export function EndNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
+  return (
+    <BaseNodeCard
+      nodeId={id}
+      title={data.label || "结束"}
+      accentClass="bg-rose-500"
+      icon={<Flag className="h-3.5 w-3.5" />}
+      selected={selected}
+    >
+      <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-rose-500" />
+    </BaseNodeCard>
+  );
+}
+
+// 必须定义在组件外部！防止每次重渲染导致 React Flow 重建节点
+export const workflowNodeTypes = {
+  start: StartNodeCard,
+  llm: LlmNodeCard,
+  condition: ConditionNodeCard,
+  http: HttpNodeCard,
+  end: EndNodeCard,
+};

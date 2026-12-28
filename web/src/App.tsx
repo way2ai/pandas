@@ -6,6 +6,9 @@ import Login from "@/components/pages/login/LoginPage";
 import VirtualListPage from "@/demo/memo/VirtualListPageDemo";
 import { Navigate, Route, Routes } from "react-router";
 import "./App.css";
+import WorkflowEditorPage from "./components/pages/workflow/WorkflowEditorPage";
+import WorkflowListPage from "./components/pages/workflow/WorkflowListPage";
+import WorkflowRunsPage from "./components/pages/workflow/WorkflowRunsPage";
 import { useAuthStore } from "./stores/authStore";
 
 interface RequireAuthProps {
@@ -59,6 +62,30 @@ function App() {
             element={
               <RequireAuth>
                 <AgentPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/workflows"
+            element={
+              <RequireAuth>
+                <WorkflowListPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/workflows/:id"
+            element={
+              <RequireAuth>
+                <WorkflowEditorPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/workflows/:id/runs"
+            element={
+              <RequireAuth>
+                <WorkflowRunsPage />
               </RequireAuth>
             }
           />

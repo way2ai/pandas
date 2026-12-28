@@ -210,3 +210,16 @@ export interface WorkflowRunListResult {
   next_cursor: string | null;
   has_more: boolean;
 }
+
+// 单条节点运行轨迹事件（对应后端 runner.py 脱敏落盘的 JSON 元素）
+export interface TraceEventItem {
+  event: string;
+  ts: number;
+  data: Record<string, unknown>;
+}
+
+// GET /api/workflows/{id}/runs/{run_id}/trace 返回结构
+export interface WorkflowTraceResult {
+  run_id: string;
+  events: TraceEventItem[];
+}

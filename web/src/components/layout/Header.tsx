@@ -12,6 +12,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { path: "/", label: "首页" },
+  { path: "/workflows", label: "工作流" },
   { path: "/agent", label: "智能体" },
 ];
 

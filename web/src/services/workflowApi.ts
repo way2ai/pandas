@@ -123,9 +123,24 @@ export const workflowApi = {
   createWorkflow: (data: { name: string; description?: string }) =>
     http.post<WorkflowDetail>("/workflows", data),
   getWorkflow: (id: string) => http.get<WorkflowDetail>(`/workflows/${id}`),
+  /**
+   * 更新工作流元信息或画布草稿。
+   *
+   * 参数:
+   *   id: 目标工作流 UUID
+   *   data: 待更新字段；传入 expected_version 时启用后端乐观锁 CAS 校验，省略则强制覆盖
+   *
+   * 返回:
+   *   更新后的完整工作流详情（包含递增后的最新 draft_version）
+   */
   updateWorkflow: (
     id: string,
-    data: { name?: string; description?: string | null; draft_graph?: GraphDSL },
+    data: {
+      name?: string;
+      description?: string | null;
+      draft_graph?: GraphDSL;
+      expected_version?: number;
+    },
   ) => http.put<WorkflowDetail>(`/workflows/${id}`, data),
   deleteWorkflow: (id: string) => http.delete<void>(`/workflows/${id}`),
   validateWorkflow: (id: string, draftGraph?: GraphDSL) =>

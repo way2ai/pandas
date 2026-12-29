@@ -10,13 +10,14 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import (  # func 用于构造 SQL 聚合函数，如 func.count()
+from sqlalchemy import (  # func 用于构造 SQL 聚合函数，如 func.count()；update 用于构造原子 CAS UPDATE 语句
     String,
     case,
     cast,
     func,
     select,
     tuple_,
+    update,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import (
@@ -216,26 +217,70 @@ async def update_workflow(
     body: WorkflowUpdateRequest,
 ) -> WorkflowDetail:
     """
-    按需更新指定工作流的名称、描述或画布草稿（仅覆盖非 None 字段）。
+    按需更新指定工作流的名称、描述或画布草稿（带数据库层原子乐观锁 CAS 校验）。
+
+    核心设计思想（为什么不在 Python 内存里先 SELECT 再比对版本号？）：
+    若先 SELECT 再在 Python 中判断 `if wf.draft_version != expected_version`，两个并发请求
+    可能同时读到旧版本并通过检查，产生 TOCTOU（Time-of-Check to Time-of-Use）竞态覆盖。
+    改用单条原子 SQL `UPDATE ... WHERE draft_version = :expected_version RETURNING *` 后，
+    PostgreSQL 会对命中行加行级排他锁，确保同一时刻只有一个请求能把版本从 N 推进到 N+1；
+    同时正常路径只需 1 次数据库往返（O(log N) 主键索引定位），性能优于先查后改。
 
     参数:
         db: 异步数据库会话
         workspace_id: 所属工作空间 ID
         workflow_id: 目标工作流 UUID
-        body: 更新工作流请求对象
+        body: 更新工作流请求对象（传入 expected_version 时启用严格乐观锁校验）
 
     返回:
-        更新后的工作流详情 WorkflowDetail 对象
+        更新后的工作流详情 WorkflowDetail 对象（包含递增后的最新 draft_version）
+
+    异常:
+        BusinessError(404): 工作流不存在、无权限或已归档
+        BusinessError(409): 传入的 expected_version 与数据库当前版本不一致（发生并发编辑冲突）
     """
-    wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
+    # 1. 构造本次原子更新的字段字典：
+    #    - draft_version 始终使用 SQL 表达式 `Workflow.draft_version + 1` 在数据库端原子自增
+    #    - Core update() 不会触发 ORM 的 onupdate 钩子，因此显式刷新 updated_at
+    values: dict[str, Any] = {
+        "draft_version": Workflow.draft_version + 1,
+        "updated_at": datetime.datetime.now(datetime.UTC),
+    }
     if body.name is not None:
-        wf.name = body.name
+        values["name"] = body.name
     if body.description is not None:
-        wf.description = body.description
+        values["description"] = body.description
     if body.draft_graph is not None:
-        wf.draft_graph = body.draft_graph
+        values["draft_graph"] = body.draft_graph
+
+    # 2. 构造防越权 + 乐观锁 WHERE 条件列表（*conditions 解包传入 .where()）
+    conditions = [
+        Workflow.id == workflow_id,
+        Workflow.workspace_id == workspace_id,
+        Workflow.status != "archived",
+    ]
+    if body.expected_version is not None:
+        # 乐观锁核心 CAS 条件：只有当数据库当前版本号等于前端提交的期望版本号时才允许写入
+        conditions.append(Workflow.draft_version == body.expected_version)
+
+    # 3. 执行单条原子 UPDATE ... RETURNING *，直接拿回更新后的最新整行数据
+    stmt = update(Workflow).where(*conditions).values(**values).returning(Workflow)
+    result = await db.execute(stmt)
+    wf = result.scalar_one_or_none()
+
+    if wf is None:
+        # 4. 未命中更新行时的精准归因：
+        #    - 若带了 expected_version，先复查工作流是否存在（防 IDOR：不存在或无权一律抛 404）
+        #    - 若工作流存在，说明是 draft_version 已被其他窗口/协作者抢先递增，抛出 409 冲突
+        if body.expected_version is not None:
+            current = await _get_workflow_or_404(db, workspace_id, workflow_id)
+            raise BusinessError(
+                f"画布草稿已被其他窗口或协作者修改（当前最新版本为 v{current.draft_version}），请刷新最新内容或选择强制覆盖",
+                code=409,
+            )
+        raise BusinessError("工作流不存在", code=404)
+
     await db.commit()
-    await db.refresh(wf)
     return WorkflowDetail.model_validate(wf)
 
 

@@ -51,6 +51,8 @@ export interface WorkflowListItem {
   name: string;
   description: string | null;
   status: "draft" | "published" | "archived";
+  /** 画布草稿乐观锁版本号（从 1 开始递增，保存时作为 expected_version 回传后端做 CAS 校验） */
+  draft_version: number;
   published_version_id: string | null;
   created_at: string;
   updated_at: string;

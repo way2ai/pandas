@@ -32,6 +32,8 @@ class WorkflowListItem(BaseModel):
     name: str
     description: str | None
     status: str
+    # 画布草稿乐观锁版本号（从 1 开始递增），前端保存时回传 expected_version 做 CAS 校验
+    draft_version: int
     published_version_id: uuid.UUID | None
     created_at: datetime.datetime
     updated_at: datetime.datetime
@@ -49,6 +51,10 @@ class WorkflowUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=500)
     draft_graph: dict[str, Any] | None = Field(default=None)
+    # 乐观锁期望版本号（ge=1 校验必须为正整数）：
+    # - 传入时：后端执行原子 CAS 校验（WHERE draft_version = expected_version），不匹配则拒绝并返回 409；
+    # - 省略（None）时：用于冲突弹窗“强制覆盖”或仅改名称等非画布场景，但仍会将 draft_version 原子 +1
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class WorkflowListResult(BaseModel):

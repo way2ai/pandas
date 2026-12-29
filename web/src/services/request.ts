@@ -8,6 +8,32 @@ interface ApiResponse<T = unknown> {
   data: T;
 }
 
+/**
+ * 业务接口异常类（继承自原生 Error）。
+ *
+ * 设计思想：
+ * 原生 Error 只有 message 字符串，调用方无法安全区分“网络报错”和“409 乐观锁冲突”等特定业务码。
+ * 继承 Error 并挂载只读属性 code 后：
+ * 1. 旧代码里的 `err instanceof Error` 与 `err.message` 100% 向后兼容；
+ * 2. 需要做精确错误恢复的页面（如画布 409 冲突弹窗）可通过 `err instanceof ApiError && err.code === 409` 做类型收窄。
+ */
+export class ApiError extends Error {
+  readonly code: number;
+
+  /**
+   * 构造业务异常实例。
+   *
+   * 参数:
+   *   message: 后端返回的错误提示文案
+   *   code: 业务错误码或 HTTP 状态码（如 401、404、409）
+   */
+  constructor(message: string, code: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+  }
+}
+
 export async function request<T>(url: RequestInfo | URL, options: RequestInit = {}): Promise<T> {
   // 一：请求前准备
   // 请求头
@@ -48,7 +74,7 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
 
       useAuthStore.getState().logout();
     }
-    throw new Error(`请求失败 （HTTP ${response.status}）`);
+    throw new ApiError(`请求失败 （HTTP ${response.status}）`, response.status);
   }
 
   const res: ApiResponse<T> = await response.json();
@@ -57,7 +83,7 @@ export async function request<T>(url: RequestInfo | URL, options: RequestInit = 
     if (res.code === 401) {
       useAuthStore.getState().logout();
     }
-    throw new Error(res.message || "处理失败");
+    throw new ApiError(res.message || "处理失败", res.code);
   }
 
   // 只返回有用的数据

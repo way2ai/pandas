@@ -10,6 +10,15 @@
  */
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ApiError } from "@/services/request";
 import { workflowApi } from "@/services/workflowApi";
 import { useWorkflowEditorStore } from "@/stores/workflowEditorStore";
 import { useWorkflowRunStore } from "@/stores/workflowRunStore";
@@ -75,6 +84,7 @@ export default function WorkflowEditorPage() {
 
   const {
     name,
+    draftVersion,
     nodes,
     edges,
     conversationVariables,
@@ -99,6 +109,11 @@ export default function WorkflowEditorPage() {
   const [saving, setSaving] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
   const [showConvVars, setShowConvVars] = useState(false);
+  // 乐观锁 409 冲突弹窗状态：记录触发冲突的操作类型（save / publish）与后端提示文案
+  const [conflict, setConflict] = useState<{
+    action: "save" | "publish";
+    message: string;
+  } | null>(null);
 
   /** 关闭调试抽屉并清空画布上的运行态高亮与耗时徽章 */
   const closeDebug = () => {
@@ -117,12 +132,12 @@ export default function WorkflowEditorPage() {
     [edges, nodeStates],
   );
 
-  // 进入页面时从后端拉取工作流详情（含完整 draft_graph）
+  // 进入页面时从后端拉取工作流详情（含完整 draft_graph 与乐观锁 draft_version）
   useEffect(() => {
     if (!id) return;
     resetRun();
     workflowApi.getWorkflow(id).then((wf) => {
-      initWorkflow(wf.id, wf.name, wf.description, wf.draft_graph);
+      initWorkflow(wf.id, wf.name, wf.description, wf.draft_graph, wf.draft_version);
     });
   }, [id, initWorkflow, resetRun]);
 
@@ -132,16 +147,43 @@ export default function WorkflowEditorPage() {
     navigate(`/workflows/${id}/${nextSection}`);
   };
 
-  // 保存草稿到后端 PostgreSQL
+  /**
+   * 提交当前画布草稿到后端 PostgreSQL（默认开启乐观锁 CAS 校验）。
+   *
+   * 参数:
+   *   force: 是否跳过版本比对强制覆盖（仅在用户于 409 冲突弹窗确认“强制覆盖”时传 true）
+   *
+   * 返回:
+   *   更新后的工作流详情（调用方无需重复调用 markSaved）
+   */
+  const saveDraft = async (force = false) => {
+    if (!id) throw new Error("缺少工作流 ID");
+    const updated = await workflowApi.updateWorkflow(id, {
+      draft_graph: toDSL(),
+      // 正常保存传入本地 draftVersion 触发后端 CAS 校验；强制覆盖时传 undefined 跳过比对
+      expected_version: force ? undefined : (draftVersion ?? undefined),
+    });
+    // 用后端返回的最新 draft_version 推进本地版本号，避免下一次保存用旧版本号误报 409
+    markSaved(updated.draft_version);
+    return updated;
+  };
+
+  /**
+   * 保存画布草稿；若触发后端 409 乐观锁冲突则弹出冲突解决弹窗。
+   */
   const handleSave = async () => {
     if (!id) return;
     setSaving(true);
     try {
-      await workflowApi.updateWorkflow(id, { draft_graph: toDSL() });
-      markSaved();
+      await saveDraft(false);
       setNotice("保存成功");
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "保存失败");
+      // instanceof ApiError 是 TS 类型守卫：收窄后可安全读取 err.code
+      if (err instanceof ApiError && err.code === 409) {
+        setConflict({ action: "save", message: err.message });
+      } else {
+        setNotice(err instanceof Error ? err.message : "保存失败");
+      }
     } finally {
       setSaving(false);
     }
@@ -155,17 +197,71 @@ export default function WorkflowEditorPage() {
     setNotice(res.valid ? "校验通过！" : `发现 ${res.errors.length} 处问题`);
   };
 
-  // 先保存草稿再冻结发布不可变版本（v1, v2, ...）
+  /**
+   * 先以乐观锁保存当前草稿，再冻结发布不可变版本（v1, v2, ...）；
+   * 若草稿保存阶段命中 409 冲突，则中断发布并弹出冲突解决弹窗。
+   */
   const handlePublish = async () => {
     if (!id) return;
     setSaving(true);
     try {
-      await workflowApi.updateWorkflow(id, { draft_graph: toDSL() });
-      markSaved();
+      await saveDraft(false);
       const ver = await workflowApi.publishWorkflow(id);
       setNotice(`发布成功：v${ver.version}`);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "发布失败");
+      if (err instanceof ApiError && err.code === 409) {
+        setConflict({ action: "publish", message: err.message });
+      } else {
+        setNotice(err instanceof Error ? err.message : "发布失败");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /**
+   * 冲突解决策略 1：放弃本地未保存改动，从后端重新拉取最新画布草稿与版本号。
+   */
+  const handleReloadLatest = async () => {
+    if (!id) return;
+    setSaving(true);
+    try {
+      const latest = await workflowApi.getWorkflow(id);
+      initWorkflow(
+        latest.id,
+        latest.name,
+        latest.description,
+        latest.draft_graph,
+        latest.draft_version,
+      );
+      setConflict(null);
+      setNotice(`已加载最新版本（草稿 v${latest.draft_version}）`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "重新加载失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /**
+   * 冲突解决策略 2：以当前画布强行覆盖后端草稿（不传 expected_version），
+   * 若冲突源于“发布”操作，则在覆盖保存成功后继续完成发布闭环。
+   */
+  const handleForceOverwrite = async () => {
+    if (!id || !conflict) return;
+    const pendingAction = conflict.action;
+    setSaving(true);
+    try {
+      await saveDraft(true);
+      setConflict(null);
+      if (pendingAction === "publish") {
+        const ver = await workflowApi.publishWorkflow(id);
+        setNotice(`已覆盖草稿并发布成功：v${ver.version}`);
+      } else {
+        setNotice("已强制覆盖保存");
+      }
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "强制覆盖失败");
     } finally {
       setSaving(false);
     }
@@ -205,6 +301,9 @@ export default function WorkflowEditorPage() {
               <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                 WORKFLOW
               </span>
+              {draftVersion !== null && (
+                <span className="text-[10px] text-muted-foreground">v{draftVersion}</span>
+              )}
               {isDirty && (
                 <Badge variant="secondary" className="h-4 px-1 text-[10px]">
                   未保存
@@ -381,6 +480,35 @@ export default function WorkflowEditorPage() {
 
         {activeSection === "monitoring" && id && <WorkflowMonitoringView workflowId={id} />}
       </div>
+
+      {/* 乐观锁 409 版本冲突解决弹窗：防止多人协作或多窗口编辑静默覆盖他人改动 */}
+      <Dialog open={conflict !== null} onOpenChange={(open) => !open && setConflict(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>检测到画布版本冲突</DialogTitle>
+            <DialogDescription>
+              {conflict?.message ||
+                "画布草稿已被其他窗口或协作者修改。为防止覆盖他人改动，本次提交已拦截。"}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={saving}
+              onClick={() => void handleReloadLatest()}
+            >
+              重新加载最新版本
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={saving}
+              onClick={() => void handleForceOverwrite()}
+            >
+              {conflict?.action === "publish" ? "强制覆盖并发布" : "强制覆盖为当前画布"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

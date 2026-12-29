@@ -53,6 +53,13 @@ class Workflow(IdMixin, DescriptionMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     # 画布草稿 DSL JSON；注意 default=dict 传构造函数本身（不加括号），避免可变默认对象共享坑
     draft_graph: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
 
+    # 画布草稿乐观锁版本号（每次更新草稿/元信息时原子 +1，防多人或双窗口后写覆盖前写）
+    # 同时声明 default=1（Python ORM 层默认值）和 server_default="1"（PostgreSQL DDL 层 DEFAULT 1），
+    # 保证无论是 ORM 新建还是存量表 ALTER TABLE 补列，版本号都不会出现 NULL
+    draft_version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
+
     # 当前线上生效的发布版本 ID（未发布时为 None）；uuid.UUID | None 表示数据库可为 NULL
     published_version_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
 

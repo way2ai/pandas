@@ -149,6 +149,8 @@ interface WorkflowEditorState {
   workflowId: string | null;
   name: string;
   description: string | null;
+  /** 当前画布已加载/已保存的草稿乐观锁版本号（对应后端 workflows.draft_version） */
+  draftVersion: number | null;
   nodes: FlowNode[];
   edges: Edge[];
   conversationVariables: ConversationVariable[];
@@ -157,7 +159,23 @@ interface WorkflowEditorState {
   validationErrors: ValidationErrorItem[];
 
   // Actions
-  initWorkflow: (id: string, name: string, description: string | null, dsl: GraphDSL) => void;
+  /**
+   * 用后端拉取的工作流详情初始化编辑器画布状态。
+   *
+   * 参数:
+   *   id: 工作流 UUID
+   *   name: 工作流名称
+   *   description: 工作流描述
+   *   dsl: 画布草稿 DSL
+   *   draftVersion: 后端当前乐观锁版本号（从 1 开始）
+   */
+  initWorkflow: (
+    id: string,
+    name: string,
+    description: string | null,
+    dsl: GraphDSL,
+    draftVersion: number,
+  ) => void;
   onNodesChange: OnNodesChange<FlowNode>;
   onEdgesChange: OnEdgesChange<Edge>;
   onConnect: (connection: Connection) => void;
@@ -170,7 +188,13 @@ interface WorkflowEditorState {
   updateConversationVariable: (index: number, variable: ConversationVariable) => void;
   deleteConversationVariable: (index: number) => void;
   setValidationErrors: (errors: ValidationErrorItem[]) => void;
-  markSaved: () => void;
+  /**
+   * 标记画布已保存并同步推进本地乐观锁版本号，确保下一次保存携带最新的 expected_version。
+   *
+   * 参数:
+   *   nextVersion: 后端更新接口返回的最新 draft_version（可选）
+   */
+  markSaved: (nextVersion?: number) => void;
   autoLayout: () => Promise<void>;
   toDSL: () => GraphDSL;
 }
@@ -179,6 +203,7 @@ export const useWorkflowEditorStore = create<WorkflowEditorState>((set, get) => 
   workflowId: null,
   name: "",
   description: null,
+  draftVersion: null,
   nodes: [],
   edges: [],
   conversationVariables: [],
@@ -186,12 +211,13 @@ export const useWorkflowEditorStore = create<WorkflowEditorState>((set, get) => 
   isDirty: false,
   validationErrors: [],
 
-  initWorkflow: (id, name, description, dsl) => {
+  initWorkflow: (id, name, description, dsl, draftVersion) => {
     const { nodes, edges } = dslToFlow(dsl);
     set({
       workflowId: id,
       name,
       description,
+      draftVersion,
       nodes,
       edges,
       conversationVariables: dsl.conversation_variables ?? [],
@@ -276,7 +302,13 @@ export const useWorkflowEditorStore = create<WorkflowEditorState>((set, get) => 
     }),
 
   setValidationErrors: (errors) => set({ validationErrors: errors }),
-  markSaved: () => set({ isDirty: false }),
+  // 使用条件展开 `...(nextVersion !== undefined ? { draftVersion: nextVersion } : {})`：
+  // 只有传入了新版本号才覆盖 draftVersion，避免传 undefined 时把已有版本号清空
+  markSaved: (nextVersion) =>
+    set({
+      isDirty: false,
+      ...(nextVersion !== undefined ? { draftVersion: nextVersion } : {}),
+    }),
   toDSL: () => flowToDsl(get().nodes, get().edges, get().conversationVariables),
 
   // elkjs 一键水平自动布局（从左到右 RIGHT，节点间距 80px）

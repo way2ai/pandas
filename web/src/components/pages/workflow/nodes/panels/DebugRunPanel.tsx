@@ -57,7 +57,11 @@ interface DebugMessage {
   endOutputText?: string;
   status?: "streaming" | "done" | "error";
   error?: string;
-  nodeBadges?: { nodeId: string; status: "running" | "succeeded" | "failed"; durationMs?: number }[];
+  nodeBadges?: {
+    nodeId: string;
+    status: "running" | "succeeded" | "failed";
+    durationMs?: number;
+  }[];
   outputs?: Record<string, unknown>;
   durationMs?: number;
   totalSteps?: number;
@@ -67,15 +71,8 @@ interface DebugMessage {
 export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
   const { workflowId, nodes, conversationVariables, toDSL, setValidationErrors } =
     useWorkflowEditorStore();
-  const {
-    runId,
-    status,
-    pendingInterrupt,
-    startRun,
-    resumeRun,
-    reset,
-    handleSSEEvent,
-  } = useWorkflowRunStore();
+  const { runId, status, pendingInterrupt, startRun, resumeRun, reset, handleSSEEvent } =
+    useWorkflowRunStore();
 
   // 自定义开始入参（过滤内置 query / files，因底部输入框直接对应 userinput.query）
   const startNode = nodes.find((n) => n.type === "start");
@@ -113,8 +110,7 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
   };
 
   /** 根据节点 ID 查找画布上配置的友好名称 */
-  const getNodeLabel = (nodeId: string) =>
-    nodes.find((n) => n.id === nodeId)?.data.label || nodeId;
+  const getNodeLabel = (nodeId: string) => nodes.find((n) => n.id === nodeId)?.data.label || nodeId;
 
   /** 统一 SSE 消费处理器：同时驱动画布高亮（RunStore）与按节点分离的多轮消息流渲染 */
   const createSSEHandler = (assistantMsgId: string) => (evt: WorkflowSSEEvent) => {
@@ -308,7 +304,9 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
         createSSEHandler(assistantMsgId),
         controller.signal,
       );
-      patchAssistant(assistantMsgId, (m) => (m.status === "streaming" ? { ...m, status: "done" } : m));
+      patchAssistant(assistantMsgId, (m) =>
+        m.status === "streaming" ? { ...m, status: "done" } : m,
+      );
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         patchAssistant(assistantMsgId, (m) => ({
@@ -487,7 +485,9 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
                   <Input
                     placeholder={`输入 ${v.name}`}
                     value={rawInputs[v.name] ?? ""}
-                    onChange={(e) => setRawInputs((prev) => ({ ...prev, [v.name]: e.target.value }))}
+                    onChange={(e) =>
+                      setRawInputs((prev) => ({ ...prev, [v.name]: e.target.value }))
+                    }
                     className="h-7 bg-background text-xs"
                   />
                 </div>
@@ -648,11 +648,13 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
                     </div>
                   )}
 
-                  {msg.content && (msg.llmSegments ?? []).length === 0 && msg.endOutputText === undefined && (
-                    <div className="whitespace-pre-wrap leading-relaxed text-foreground">
-                      {msg.content}
-                    </div>
-                  )}
+                  {msg.content &&
+                    (msg.llmSegments ?? []).length === 0 &&
+                    msg.endOutputText === undefined && (
+                      <div className="whitespace-pre-wrap leading-relaxed text-foreground">
+                        {msg.content}
+                      </div>
+                    )}
 
                   {msg.error && (
                     <div className="space-y-1.5 rounded border border-red-200 bg-red-50 p-2 text-[11px] text-red-700">
@@ -696,7 +698,11 @@ export function DebugRunPanel({ onClose }: DebugRunPanelProps) {
               className="h-7 bg-white text-xs"
             />
             <div className="flex gap-2">
-              <Button size="sm" className="h-7 flex-1 text-xs" onClick={() => void handleResume(true)}>
+              <Button
+                size="sm"
+                className="h-7 flex-1 text-xs"
+                onClick={() => void handleResume(true)}
+              >
                 同意并继续
               </Button>
               <Button

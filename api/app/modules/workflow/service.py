@@ -349,7 +349,9 @@ async def prepare_workflow_run(
 
         if body.mode == "published":
             if wf.published_version_id is None:
-                raise BusinessError("工作流尚未发布任何版本，请先发布后再运行", code=400)
+                raise BusinessError(
+                    "工作流尚未发布任何版本，请先发布后再运行", code=400
+                )
             ver = (
                 await db.execute(
                     select(WorkflowVersion).where(
@@ -598,7 +600,9 @@ async def prepare_workflow_retry(
         if run is None:
             raise BusinessError("运行记录不存在", code=404)
         if run.status != "failed":
-            raise BusinessError(f"仅失败状态支持断点重试（当前状态：{run.status}）", code=400)
+            raise BusinessError(
+                f"仅失败状态支持断点重试（当前状态：{run.status}）", code=400
+            )
 
         target_graph = draft_graph if draft_graph is not None else wf.draft_graph
         dsl = GraphDSL.model_validate(target_graph)
@@ -719,7 +723,9 @@ async def get_workflow_metrics(
         time_range=time_range, start_date=start_date, end_date=end_date
     )
 
-    session_expr = func.coalesce(WorkflowRun.conversation_id, cast(WorkflowRun.id, String))
+    session_expr = func.coalesce(
+        WorkflowRun.conversation_id, cast(WorkflowRun.id, String)
+    )
 
     stmt = select(
         func.count(WorkflowRun.id).label("total_runs"),
@@ -938,14 +944,18 @@ async def verify_workflow_api_key(
     provided_hash = _hash_secret(raw_api_key)
     async with AsyncSessionLocal() as db:
         rows = (
-            await db.execute(
-                select(WorkflowTrigger).where(
-                    WorkflowTrigger.workflow_id == workflow_id,
-                    WorkflowTrigger.trigger_type == "api_key",
-                    WorkflowTrigger.enabled.is_(True),
+            (
+                await db.execute(
+                    select(WorkflowTrigger).where(
+                        WorkflowTrigger.workflow_id == workflow_id,
+                        WorkflowTrigger.trigger_type == "api_key",
+                        WorkflowTrigger.enabled.is_(True),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         for trigger in rows:
             expected_hash = (trigger.config or {}).get("secret_hash")

@@ -12,21 +12,12 @@
  * 6. 持续支持通过 URL 参数（?conversation_id=...&conv_xxx=...）与 iframe postMessage 传入会话变量（如第三方用户 ID）。
  */
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { streamRunWorkflow, workflowApi } from "@/services/workflowApi";
 import { useWorkflowEditorStore } from "@/stores/workflowEditorStore";
-import type {
-  StartNodeConfig,
-  UploadedWorkflowFile,
-  WorkflowSSEEvent,
-} from "@/types/workflow";
+import type { StartNodeConfig, UploadedWorkflowFile, WorkflowSSEEvent } from "@/types/workflow";
 import {
   Bot,
   CheckCircle2,
@@ -154,7 +145,9 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
       },
     ];
   });
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0]?.id ?? "local_0");
+  const [activeSessionId, setActiveSessionId] = useState<string>(
+    () => sessions[0]?.id ?? "local_0",
+  );
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],
@@ -336,7 +329,9 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
       prev.map((s) => {
         if (s.id !== currentSessionId) return s;
         const nextTitle =
-          s.messages.length === 0 ? (trimmed || attachedFiles[0]?.filename || "新对话").slice(0, 18) : s.title;
+          s.messages.length === 0
+            ? (trimmed || attachedFiles[0]?.filename || "新对话").slice(0, 18)
+            : s.title;
         return {
           ...s,
           title: nextTitle,
@@ -821,11 +816,13 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
                         </div>
                       )}
 
-                      {msg.content && (msg.llmSegments ?? []).length === 0 && msg.endOutputText === undefined && (
-                        <div className="whitespace-pre-wrap leading-relaxed text-slate-800">
-                          {msg.content}
-                        </div>
-                      )}
+                      {msg.content &&
+                        (msg.llmSegments ?? []).length === 0 &&
+                        msg.endOutputText === undefined && (
+                          <div className="whitespace-pre-wrap leading-relaxed text-slate-800">
+                            {msg.content}
+                          </div>
+                        )}
 
                       {msg.error && (
                         <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
@@ -937,7 +934,9 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
               ) : (
                 <button
                   type="button"
-                  disabled={!isChatReady || uploading || (!queryText.trim() && pendingFiles.length === 0)}
+                  disabled={
+                    !isChatReady || uploading || (!queryText.trim() && pendingFiles.length === 0)
+                  }
                   title="发送（Enter）"
                   onClick={() => void handleSend()}
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:bg-blue-300"
@@ -958,7 +957,9 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
           </DialogHeader>
           <div className="space-y-4 text-xs">
             <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">当前对话 ID（conversation_id）</Label>
+              <Label className="text-xs text-muted-foreground">
+                当前对话 ID（conversation_id）
+              </Label>
               <Input
                 value={activeSession?.conversationId || "发送首条消息后由系统自动生成"}
                 readOnly

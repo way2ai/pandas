@@ -205,13 +205,40 @@ export interface ConditionNodeConfig {
   readonly default_handle: "else";
 }
 
+/** HTTP 请求通用键值对条目（用于 HEADERS、PARAMS、x-www-form-urlencoded） */
+export interface HttpKeyValueItem {
+  key: string;
+  value: string;
+}
+
+/** HTTP multipart/form-data 单行字段（type 为 file 时仅允许引用文件类型变量） */
+export interface HttpFormDataItem {
+  key: string;
+  type: "text" | "file";
+  value: string;
+}
+
+export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD";
+
+export type HttpBodyType =
+  | "none"
+  | "form-data"
+  | "x-www-form-urlencoded"
+  | "json"
+  | "raw"
+  | "binary";
+
 export interface HttpNodeConfig {
-  method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
+  method: HttpMethod;
   url: string;
-  headers: Record<string, string>;
-  query_params: Record<string, string>;
-  body_type: "none" | "form-data" | "x-www-form-urlencoded" | "json" | "raw" | "binary";
+  /** 兼容新格式数组与历史 Record<string, string> 格式 */
+  headers: HttpKeyValueItem[] | Record<string, string>;
+  /** 兼容新格式数组与历史 Record<string, string> 格式 */
+  query_params: HttpKeyValueItem[] | Record<string, string>;
+  body_type: HttpBodyType;
   body: unknown;
+  /** 是否校验证书（默认 true） */
+  verify_ssl?: boolean;
   timeout_sec: number;
 }
 
@@ -222,7 +249,12 @@ export interface EndNodeConfig {
 export interface HumanNodeConfig {
   title: string;
   prompt: string;
-  form_fields: { name: string; label: string; type: "string" | "number" | "boolean"; required: boolean }[];
+  form_fields: {
+    name: string;
+    label: string;
+    type: "string" | "number" | "boolean";
+    required: boolean;
+  }[];
 }
 
 export interface WorkflowResumeRequest {

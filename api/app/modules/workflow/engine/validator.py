@@ -226,6 +226,8 @@ def validate_graph(raw_graph: dict[str, Any]) -> WorkflowValidateResult:
     _check_condition_edges(dsl.nodes, dsl.edges, parsed_config, errors)
     ## 校验节点配置中的模板变量引用（含 sys 全局变量与 conversation 会话变量）
     _check_template_refs(dsl.nodes, reverse_adjacency, conv_var_names, errors)
+    ## 校验 HTTP 节点中文件类型字段（binary / form-data file）只能引用文件类型变量
+    _check_http_file_refs(dsl.nodes, node_map, parsed_config, errors)
     ## 校验是否存在死循环（有向图判环，三色 DFS）
     _check_cycle(node_map, adjacency, errors)
 
@@ -579,3 +581,107 @@ def _check_template_refs(
                         )
                     )
                 # TODO: ref_field 是否在该节点输出的字段中
+
+
+def _is_file_output_variable(
+    ref_ns: str,
+    ref_field: str,
+    node_map: dict[str, GraphNode],
+    parsed_configs: dict[str, BaseModel],
+) -> bool:
+    """
+    判断模板引用 (ref_ns, ref_field) 是否指向一个「文件类型（file / array[file]）」变量。
+
+    合法的文件类型来源：
+    1. 内置上传附件：{{startinput.files}}
+    2. 上游 HTTP 节点输出：{{http_x.files}}
+    3. 上游 Start 节点透传的 files 字段，或声明为 file / array[file] 类型的入参
+
+    参数:
+        ref_ns: 引用命名空间（节点 ID 或保留命名空间如 startinput / sys）
+        ref_field: 引用的字段名
+        node_map: 画布所有节点的 ID -> GraphNode 映射
+        parsed_configs: 已解析的节点配置映射
+
+    返回:
+        若该变量输出为文件类型则返回 True，否则返回 False
+    """
+    if ref_ns == START_INPUT_NAMESPACE and ref_field == "files":
+        return True
+
+    ref_node = node_map.get(ref_ns)
+    if ref_node is None:
+        return False
+
+    if ref_node.type == "http" and ref_field == "files":
+        return True
+
+    if ref_node.type == "start":
+        if ref_field == "files":
+            return True
+        start_cfg = parsed_configs.get(ref_ns)
+        if isinstance(start_cfg, StartNodeConfig):
+            for var in start_cfg.variables:
+                if var.name == ref_field and var.type in ("file", "array[file]"):
+                    return True
+
+    return False
+
+
+def _check_http_file_refs(
+    nodes: list[GraphNode],
+    node_map: dict[str, GraphNode],
+    parsed_configs: dict[str, BaseModel],
+    errors: list[ValidationErrorItem],
+) -> None:
+    """
+    静态校验所有 HTTP 节点中的文件类型字段（body_type == "binary" 或 form-data 中 type == "file"）：
+    强制约束其值必须是单一的文件类型变量引用（如 {{startinput.files}}），禁止填入普通文本或非文件变量。
+
+    参数:
+        nodes: 画布中的所有节点列表
+        node_map: 节点 ID -> GraphNode 映射
+        parsed_configs: 已通过 Pydantic 校验的节点配置字典
+        errors: 错误收集列表（发现非法引用时直接追加）
+    """
+    for node in nodes:
+        if node.type != "http":
+            continue
+        cfg = parsed_configs.get(node.id)
+        if not isinstance(cfg, HttpNodeConfig):
+            continue
+
+        # 收集当前 HTTP 节点中所有要求「文件类型变量」的字段 (field_path, raw_value)
+        file_fields: list[tuple[str, str]] = []
+        if cfg.body_type == "binary":
+            raw_val = str(cfg.body or "").strip() if cfg.body is not None else ""
+            if raw_val:
+                file_fields.append(("config.body", raw_val))
+        elif cfg.body_type == "form-data" and isinstance(cfg.body, list):
+            for idx, row in enumerate(cfg.body):
+                if isinstance(row, dict) and row.get("type") == "file":
+                    raw_val = str(row.get("value") or "").strip()
+                    if raw_val:
+                        file_fields.append((f"config.body.{idx}.value", raw_val))
+
+        for field_path, raw_val in file_fields:
+            # fullmatch 确保整个值恰好是单个 {{ns.field}} 变量引用，不允许混杂普通字符
+            match = TEMPLATE_REF_PATTERN.fullmatch(raw_val)
+            if match is None:
+                errors.append(
+                    ValidationErrorItem(
+                        node_id=node.id,
+                        field=field_path,
+                        message=f"文件类型字段只能引用文件类型变量（如 {{{{startinput.files}}}}），当前值非法: {raw_val}",
+                    )
+                )
+                continue
+            ref_ns, ref_field = match.group(1), match.group(2)
+            if not _is_file_output_variable(ref_ns, ref_field, node_map, parsed_configs):
+                errors.append(
+                    ValidationErrorItem(
+                        node_id=node.id,
+                        field=field_path,
+                        message=f"文件类型字段只能引用输出为文件类型的变量，{{{{{ref_ns}.{ref_field}}}}} 不是文件类型",
+                    )
+                )

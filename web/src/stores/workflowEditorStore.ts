@@ -80,10 +80,11 @@ function defaultConfigFor(type: WorkflowNodeType): {
         config: {
           method: "GET",
           url: "",
-          headers: {},
-          query_params: {},
+          headers: [],
+          query_params: [],
           body_type: "none",
           body: null,
+          verify_ssl: true,
           timeout_sec: 30,
         },
       };

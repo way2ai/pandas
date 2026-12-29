@@ -231,6 +231,64 @@ class WorkflowFileStorage:
         target.write_bytes(content)
         return "local"
 
+    async def download_file(
+        self,
+        object_key: str,
+        storage: str | None = None,
+    ) -> bytes:
+        """
+        从对象存储读取已上传附件的原始二进制字节流（用于 HTTP 节点的 form-data file 与 binary 请求体）。
+
+        读取策略：
+        - 当 storage != "local" 时优先使用 AWS Signature V4 签名向 MinIO 发起 GET 请求；
+        - 若 storage == "local" 或 MinIO 读取失败，则回退到本地 .uploads/ 目录读取，并校验路径防穿越。
+
+        参数:
+            object_key: 附件对象键（如 "uploads/{ws}/{wf}/{uuid}_{name}"）
+            storage: 上传时记录的存储介质（"minio" | "local" | None）
+
+        返回:
+            文件的原始 bytes 字节流
+
+        异常:
+            ValueError: object_key 存在路径穿越风险
+            FileNotFoundError: MinIO 与本地存储均未找到该附件（可能已过期清理）
+        """
+        bucket = settings.MINIO_BUCKET
+        encoded_key = quote(object_key, safe="/")
+        canonical_uri = f"/{bucket}/{encoded_key}"
+
+        # 1. 若非明确指定 local，优先尝试从 MinIO 读取（GET 请求的 payload 为空字节 b""）
+        if storage != "local":
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    headers = _s3_sign_headers(
+                        "GET",
+                        settings.MINIO_ENDPOINT,
+                        canonical_uri,
+                        "",
+                        b"",
+                        settings.MINIO_ACCESS_KEY,
+                        settings.MINIO_SECRET_KEY,
+                    )
+                    resp = await client.get(
+                        f"{self._base_url()}{canonical_uri}",
+                        headers=headers,
+                    )
+                    if resp.status_code == 200:
+                        return resp.content
+            except Exception:  # noqa: BLE001, S110
+                # 本地开发未启动 MinIO 或网络不可达时继续尝试本地兜底目录
+                pass
+
+        # 2. 本地降级读取：使用 resolve() + is_relative_to() 防止 "../" 路径穿越攻击
+        target = (self._local_root / object_key).resolve()
+        if not target.is_relative_to(self._local_root):
+            raise ValueError(f"非法的附件路径: {object_key}")
+        if not target.exists() or not target.is_file():
+            raise FileNotFoundError(f"附件不存在或已过期: {object_key}")
+        return target.read_bytes()
+
 
 # 全局默认附件存储实例
 workflow_file_storage = WorkflowFileStorage()

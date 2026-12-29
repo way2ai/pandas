@@ -66,7 +66,10 @@ export function ConditionNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
       <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-amber-500" />
       <div className="mt-2 space-y-1.5">
         {handleRows.map((row) => (
-          <div key={row.handleId} className="relative flex items-center justify-between gap-2 pr-2 text-xs">
+          <div
+            key={row.handleId}
+            className="relative flex items-center justify-between gap-2 pr-2 text-xs"
+          >
             <span className="truncate text-[10px] text-muted-foreground">{row.meta}</span>
             <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700">
               {row.badge}

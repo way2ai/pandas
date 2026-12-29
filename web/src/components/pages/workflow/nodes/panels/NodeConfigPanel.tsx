@@ -27,6 +27,7 @@ import {
   type VariableFieldMeta,
 } from "../../nodeMetadata";
 import { HelpTooltip } from "./HelpTooltip";
+import { HttpNodeConfigForm } from "./HttpNodeConfigForm";
 import { VariableTemplateField } from "./VariableTemplateField";
 
 export function NodeConfigPanel() {
@@ -45,7 +46,7 @@ export function NodeConfigPanel() {
   const patchConfig = (patch: Record<string, unknown>) => updateNodeConfig(node.id, patch);
 
   return (
-    <aside className="w-84 shrink-0 overflow-y-auto border-l bg-background p-4 space-y-4">
+    <aside className="w-96 shrink-0 overflow-y-auto border-l bg-background p-4 space-y-4">
       {/* 面板头部：节点类型 + 功能说明问号 + 节点 ID + 删除/关闭按钮 */}
       <div className="flex items-center justify-between border-b pb-3">
         <div className="min-w-0">
@@ -120,7 +121,7 @@ export function NodeConfigPanel() {
         />
       )}
       {node.type === "http" && (
-        <HttpConfigForm
+        <HttpNodeConfigForm
           nodeId={node.id}
           cfg={node.data.config as unknown as HttpNodeConfig}
           onChange={patchConfig}
@@ -373,12 +374,12 @@ function StartConfigForm({
               <span className="text-primary">{"{x}"}</span>
               <span>startinput.files</span>
               <HelpTooltip
-                title="{{startinput.files}} · array"
+                title="{{startinput.files}} · Array[File]"
                 content="Web 对话入口上传的附件列表（MinIO 对象存储 + 自动过期删除）。需在下方开启文件上传开关后展示附件图标。"
               />
             </div>
             <span className="rounded border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              array
+              array[file]
             </span>
           </div>
         </div>
@@ -505,11 +506,7 @@ function ConditionConfigForm({
       branches: branches.map((b, i) => (i === idx ? { ...b, ...patch } : b)),
     });
 
-  const updateRule = (
-    branchIdx: number,
-    ruleIdx: number,
-    patch: Record<string, unknown>,
-  ) => {
+  const updateRule = (branchIdx: number, ruleIdx: number, patch: Record<string, unknown>) => {
     const branch = branches[branchIdx];
     if (!branch) return;
     const nextConditions = branch.conditions.map((r, i) =>
@@ -610,8 +607,7 @@ function ConditionConfigForm({
 
               <div className="min-w-0 flex-1 space-y-2">
                 {b.conditions.map((rule, rIdx) => {
-                  const needsValue =
-                    rule.operator !== "is_empty" && rule.operator !== "not_empty";
+                  const needsValue = rule.operator !== "is_empty" && rule.operator !== "not_empty";
 
                   return (
                     <div
@@ -730,84 +726,7 @@ function ConditionConfigForm({
   );
 }
 
-// 5. HTTP 节点表单（URL 与请求体内容均支持 "/" 选变量）
-function HttpConfigForm({
-  nodeId,
-  cfg,
-  onChange,
-}: {
-  nodeId: string;
-  cfg: HttpNodeConfig;
-  onChange: (patch: Record<string, unknown>) => void;
-}) {
-  return (
-    <div className="space-y-3">
-      <div className="space-y-1.5">
-        <Label>请求方法与 URL</Label>
-        <div className="flex gap-2">
-          <select
-            className="rounded-md border px-2 py-1.5 text-sm"
-            value={cfg.method ?? "GET"}
-            onChange={(e) => onChange({ method: e.target.value })}
-          >
-            {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-          <div className="min-w-0 flex-1">
-            <VariableTemplateField
-              nodeId={nodeId}
-              placeholder="https://api.example.com（输入 / 插入变量）"
-              value={cfg.url ?? ""}
-              onChange={(val) => onChange({ url: val })}
-            />
-          </div>
-        </div>
-      </div>
-      <div className="space-y-1.5">
-        <Label>超时时间（秒，1~120）</Label>
-        <Input
-          type="number"
-          min={1}
-          max={120}
-          value={cfg.timeout_sec ?? 30}
-          onChange={(e) => onChange({ timeout_sec: Number(e.target.value) })}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label>Body 类型</Label>
-        <select
-          className="w-full rounded-md border px-2 py-1.5 text-sm"
-          value={cfg.body_type ?? "none"}
-          onChange={(e) => onChange({ body_type: e.target.value })}
-        >
-          {["none", "json", "form-data", "x-www-form-urlencoded", "raw"].map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
-      </div>
-      {cfg.body_type !== "none" && (
-        <VariableTemplateField
-          nodeId={nodeId}
-          multiline
-          rows={4}
-          label="请求体内容"
-          placeholder='{"run_id": "{{sys.workflow_run_id}}", "query": "{{start_1.query}}"}'
-          value={
-            typeof cfg.body === "string" ? cfg.body : JSON.stringify(cfg.body ?? "", null, 2)
-          }
-          onChange={(val) => onChange({ body: val })}
-        />
-      )}
-    </div>
-  );
-}
-
-// 6. Human 人工审批节点表单（标题与提示文案均支持 "/" 选变量）
+// 5. Human 人工审批节点表单（标题与提示文案均支持 "/" 选变量）
 function HumanConfigForm({
   nodeId,
   cfg,

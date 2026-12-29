@@ -8,15 +8,31 @@
  * 三处 UI 统一从这里读取元数据，保证字段名、类型与后端引擎（nodes/*.py / validator.py / runner.py）严格一致。
  */
 import type { FlowNode } from "@/stores/workflowEditorStore";
-import type {
-  ConversationVariable,
-  StartNodeConfig,
-  WorkflowNodeType,
-} from "@/types/workflow";
+import type { ConversationVariable, StartNodeConfig, WorkflowNodeType } from "@/types/workflow";
 import type { Edge } from "@xyflow/react";
 
-/** 变量数据类型（与后端 StartVariable / 各节点输出对齐） */
-export type VariableDataType = "string" | "number" | "boolean" | "object" | "array";
+/** 变量数据类型（与后端 StartVariable / 各节点输出对齐，file 与 array[file] 专用于文件附件变量） */
+export type VariableDataType =
+  | "string"
+  | "number"
+  | "boolean"
+  | "object"
+  | "array"
+  | "file"
+  | "array[file]";
+
+/**
+ * 判断某个变量数据类型是否为文件类型（file 或 array[file]）。
+ * 用于 HTTP 节点 binary 与 form-data(file) 的变量强约束过滤。
+ *
+ * 参数:
+ *   type: 变量数据类型字面量
+ * 返回:
+ *   若为文件类型返回 true，否则返回 false
+ */
+export function isFileVariableType(type: VariableDataType): boolean {
+  return type === "file" || type === "array[file]";
+}
 
 /** 单个变量字段的元数据描述 */
 export interface VariableFieldMeta {
@@ -92,7 +108,7 @@ export const BUILTIN_INPUT_VARIABLES: VariableOption[] = [
     namespace: START_INPUT_NAMESPACE,
     field: "files",
     template: "{{startinput.files}}",
-    type: "array",
+    type: "array[file]",
     description:
       "Web 对话上传的附件文件列表（仅在开始节点开启文件上传功能后可用，文件存于 MinIO 并带自动过期清理）。",
     isFixed: true,
@@ -164,7 +180,8 @@ export const NODE_TYPE_META: Record<WorkflowNodeType, NodeTypeMeta> = {
       {
         name: "usage",
         type: "object",
-        description: "本次调用的 Token 消耗统计对象（含 prompt_tokens / completion_tokens / total_tokens）。",
+        description:
+          "本次调用的 Token 消耗统计对象（含 prompt_tokens / completion_tokens / total_tokens）。",
         isFixed: true,
       },
       {
@@ -219,8 +236,9 @@ export const NODE_TYPE_META: Record<WorkflowNodeType, NodeTypeMeta> = {
       },
       {
         name: "files",
-        type: "array",
-        description: "响应附带的文件列表（预留扩展字段，当前默认为空数组）。",
+        type: "array[file]",
+        description:
+          "响应附带的文件列表（文件类型数组 Array[File]，可供下游 HTTP 节点文件字段引用）。",
         isFixed: true,
       },
     ],
@@ -435,4 +453,30 @@ export function getAvailableVariableGroups(
   });
 
   return groups;
+}
+
+/**
+ * 过滤当前节点可用的「文件类型（file / array[file]）」变量分组。
+ * 专供 HTTP 节点的 binary 请求体与 form-data 文件行使用，确保只能引用输出为文件类型的变量。
+ *
+ * 参数:
+ *   currentNodeId: 当前选中节点 ID
+ *   nodes: 画布全部节点
+ *   edges: 画布全部连线
+ *   conversationVariables: 自定义会话变量列表
+ * 返回:
+ *   仅保留文件类型变量的分组列表（空分组会被自动剔除）
+ */
+export function getAvailableFileVariableGroups(
+  currentNodeId: string,
+  nodes: FlowNode[],
+  edges: Edge[],
+  conversationVariables: ConversationVariable[] = [],
+): VariableGroup[] {
+  return getAvailableVariableGroups(currentNodeId, nodes, edges, conversationVariables)
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => isFileVariableType(item.type)),
+    }))
+    .filter((group) => group.items.length > 0);
 }

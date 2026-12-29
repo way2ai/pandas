@@ -200,7 +200,7 @@ export type ConditionBranch = {
 
 export interface ConditionNodeConfig {
   branches: ConditionBranch[];
-  readonly default_handle: "default";
+  readonly default_handle: "else";
 }
 
 export interface HttpNodeConfig {

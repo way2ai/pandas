@@ -32,12 +32,25 @@ export function StartNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   );
 }
 
-// 2. 条件分支节点：左侧 1 个入口，右侧按 branches + default_handle 动态生成多个带 id 的出口桩！
+// 2. 条件分支节点：左侧 1 个入口，右侧按 IF / ELIF / ELSE 动态生成多个带 id 的出口桩！
 export function ConditionNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
   const cfg = data.config as unknown as ConditionNodeConfig;
-  const handles = [
-    ...(cfg.branches ?? []).map((b) => b.handle_id),
-    cfg.default_handle || "default",
+  const branches = cfg.branches ?? [];
+
+  const handleRows = [
+    ...branches.map((b, idx) => ({
+      handleId: b.handle_id,
+      badge: idx === 0 ? "IF" : "ELIF",
+      meta:
+        b.conditions.length > 1
+          ? `${b.conditions.length} 条件 · ${b.logical_operator.toUpperCase()}`
+          : `${b.conditions.length} 条件`,
+    })),
+    {
+      handleId: "else",
+      badge: "ELSE",
+      meta: "否则",
+    },
   ];
 
   return (
@@ -52,14 +65,17 @@ export function ConditionNodeCard({ id, data, selected }: NodeProps<FlowNode>) {
     >
       <Handle type="target" position={Position.Left} className="!h-3 !w-3 !bg-amber-500" />
       <div className="mt-2 space-y-1.5">
-        {handles.map((handleId) => (
-          <div key={handleId} className="relative flex items-center justify-end pr-2 text-xs">
-            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">{handleId}</span>
+        {handleRows.map((row) => (
+          <div key={row.handleId} className="relative flex items-center justify-between gap-2 pr-2 text-xs">
+            <span className="truncate text-[10px] text-muted-foreground">{row.meta}</span>
+            <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700">
+              {row.badge}
+            </span>
             {/* 关键：Handle 的 id 必须等于 handleId，连线时 React Flow 会自动填入 edge.sourceHandle！ */}
             <Handle
               type="source"
               position={Position.Right}
-              id={handleId}
+              id={row.handleId}
               className="!-right-3 !h-3 !w-3 !bg-amber-500"
             />
           </div>

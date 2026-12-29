@@ -178,15 +178,15 @@ export const NODE_TYPE_META: Record<WorkflowNodeType, NodeTypeMeta> = {
   condition: {
     type: "condition",
     label: "条件分支",
-    summary: "根据变量比较规则决定工作流的执行路径，支持多分支与 default 兜底。",
+    summary: "按 IF / ELIF / ELSE 顺序判断条件并路由执行路径，单分支支持多条件 AND / OR 组合。",
     usage:
-      "为每个分支配置变量与比较规则（输入框支持 '/' 选变量），并将右侧对应桩连线到不同下游节点；未命中任何分支时走 default。",
+      "为 IF 与每个 ELIF 分支配置一条或多条判断规则（支持 '/' 选变量），并将右侧对应桩连线到不同下游节点；全不满足时走 ELSE。",
     accentDotClass: "bg-amber-500",
     fixedOutputs: [
       {
         name: "matched_branch",
         type: "string",
-        description: "最终命中的分支 handle_id（所有分支均未命中时为 'default'）。",
+        description: "最终命中的分支 handle_id（如 if / elif_1，所有分支均未命中时为 'else'）。",
         isFixed: true,
       },
     ],

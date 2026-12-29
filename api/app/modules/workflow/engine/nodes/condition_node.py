@@ -31,11 +31,11 @@ class ConditionBranch(BaseModel):
 
 
 class ConditionNodeConfig(BaseModel):
-    # 至少配置 1 个条件分支
+    # 至少配置 1 个条件分支（索引 0 为 IF，索引 1+ 为 ELIF，按顺序短路匹配）
     branches: list[ConditionBranch] = Field(..., min_length=1)
-    # 当所有分支都不满足时的兜底出口 handle 名称，固定 "default"
-    default_handle: Literal["default"] = Field(
-        default="default",
+    # 当所有 IF / ELIF 分支都不满足时的兜底出口 handle 名称，固定 "else"
+    default_handle: Literal["else"] = Field(
+        default="else",
         frozen=True,
     )
 
@@ -46,13 +46,17 @@ class ConditionNode(BaseNode):
         self.cfg = ConditionNodeConfig.model_validate(config)
 
     async def execute(self, state, ctx):
+        """
+        按 IF -> ELIF_1 -> ELIF_2 -> ... 顺序依次求值：
+        每个分支内部支持多条条件规则按 AND（全部满足）或 OR（任一满足）组合；
+        命中首个满足条件的分支后立刻短路返回其 handle_id；若全不满足则走 else 兜底分支。
+        """
         outputs = state["node_outputs"]
         for branch in self.cfg.branches:
             results = [_eval_rule(r, outputs) for r in branch.conditions]
-
-        matched = all(results) if branch.logical_operator == "and" else any(results)
-        if matched:
-            return {"matched_branch": branch.handle_id}
+            matched = all(results) if branch.logical_operator == "and" else any(results)
+            if matched:
+                return {"matched_branch": branch.handle_id}
 
         return {"matched_branch": self.cfg.default_handle}
 

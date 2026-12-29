@@ -17,7 +17,7 @@ import type {
   StartNodeConfig,
   WorkflowNodeType,
 } from "@/types/workflow";
-import { Check, Copy, Trash2, X } from "lucide-react";
+import { Check, Copy, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import {
   getNodeOutputFields,
@@ -488,7 +488,7 @@ function StartConfigForm({
   );
 }
 
-// 4. Condition 节点表单：增删改分支（变量与比较值均支持 "/" 下拉选变量）
+// 4. Condition 节点表单（参考 Dify：IF + ELIF + ELSE，单分支支持多条件 AND/OR 切换）
 function ConditionConfigForm({
   nodeId,
   cfg,
@@ -499,88 +499,233 @@ function ConditionConfigForm({
   onChange: (patch: Record<string, unknown>) => void;
 }) {
   const branches = cfg.branches ?? [];
+
   const updateBranch = (idx: number, patch: Record<string, unknown>) =>
-    onChange({ branches: branches.map((b, i) => (i === idx ? { ...b, ...patch } : b)) });
+    onChange({
+      branches: branches.map((b, i) => (i === idx ? { ...b, ...patch } : b)),
+    });
+
+  const updateRule = (
+    branchIdx: number,
+    ruleIdx: number,
+    patch: Record<string, unknown>,
+  ) => {
+    const branch = branches[branchIdx];
+    if (!branch) return;
+    const nextConditions = branch.conditions.map((r, i) =>
+      i === ruleIdx ? { ...r, ...patch } : r,
+    );
+    updateBranch(branchIdx, { conditions: nextConditions });
+  };
+
+  const addRule = (branchIdx: number) => {
+    const branch = branches[branchIdx];
+    if (!branch) return;
+    updateBranch(branchIdx, {
+      conditions: [...branch.conditions, { variable: "", operator: "eq", value: "" }],
+    });
+  };
+
+  const removeRule = (branchIdx: number, ruleIdx: number) => {
+    const branch = branches[branchIdx];
+    if (!branch || branch.conditions.length <= 1) return;
+    updateBranch(branchIdx, {
+      conditions: branch.conditions.filter((_, i) => i !== ruleIdx),
+    });
+  };
+
+  const toggleLogicalOperator = (branchIdx: number) => {
+    const branch = branches[branchIdx];
+    if (!branch) return;
+    updateBranch(branchIdx, {
+      logical_operator: branch.logical_operator === "and" ? "or" : "and",
+    });
+  };
+
+  const addElifBranch = () => {
+    // 生成不重复的 elif_N 出口句柄 ID
+    const existing = new Set(branches.map((b) => b.handle_id));
+    let n = branches.length;
+    while (existing.has(`elif_${n}`)) n += 1;
+    onChange({
+      branches: [
+        ...branches,
+        {
+          handle_id: `elif_${n}`,
+          logical_operator: "and",
+          conditions: [{ variable: "", operator: "eq", value: "" }],
+        },
+      ],
+      default_handle: "else",
+    });
+  };
+
+  const removeBranch = (branchIdx: number) => {
+    if (branches.length <= 1) return;
+    onChange({
+      branches: branches.filter((_, i) => i !== branchIdx),
+    });
+  };
 
   return (
-    <div className="space-y-2">
-      <Label>条件分支（兜底出口固定为 default）</Label>
-      {branches.map((b, idx) => {
-        const rule = b.conditions[0] ?? { variable: "", operator: "eq", value: "" };
-        const updateFirstRule = (patch: Record<string, unknown>) =>
-          updateBranch(idx, { conditions: [{ ...rule, ...patch }, ...b.conditions.slice(1)] });
+    <div className="space-y-4">
+      {branches.map((b, bIdx) => {
+        const isFirst = bIdx === 0;
+        const hasMultipleRules = b.conditions.length > 1;
 
         return (
-          <div key={idx} className="space-y-1.5 rounded-md border p-2 text-xs">
-            <div className="flex gap-1.5">
-              <Input
-                placeholder="分支名，如 pass"
-                value={b.handle_id}
-                onChange={(e) => updateBranch(idx, { handle_id: e.target.value })}
-              />
+          <div key={`${b.handle_id}-${bIdx}`} className="space-y-2 border-b pb-3.5 last:border-b-0">
+            {/* 分支头部：IF 如果 / ELIF + CASE 编号 + handle_id 标识 */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xs font-bold text-foreground">
+                  {isFirst ? "IF 如果" : "ELIF"}
+                </span>
+                <span className="text-[10px] font-medium text-muted-foreground">
+                  CASE {bIdx + 1}
+                </span>
+              </div>
+              <span className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] text-amber-700">
+                {b.handle_id}
+              </span>
+            </div>
+
+            {/* 条件列表区：多条件时左侧渲染竖向连接线与可点击切换的 AND / OR 胶囊 */}
+            <div className="flex items-stretch gap-2">
+              {hasMultipleRules && (
+                <div className="relative flex w-11 shrink-0 flex-col items-center justify-center">
+                  {/* 左侧连接线括号 */}
+                  <div className="pointer-events-none absolute bottom-3 left-1/2 top-3 w-3 -translate-x-0.5 rounded-l-md border-b border-l border-t border-slate-300" />
+                  <button
+                    type="button"
+                    title="点击切换 AND（全部满足） / OR（任一满足）"
+                    onClick={() => toggleLogicalOperator(bIdx)}
+                    className="relative z-10 inline-flex items-center gap-0.5 rounded-md border border-blue-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 shadow-xs transition-colors hover:bg-blue-50"
+                  >
+                    <span>{b.logical_operator.toUpperCase()}</span>
+                    <RefreshCw className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1 space-y-2">
+                {b.conditions.map((rule, rIdx) => {
+                  const needsValue =
+                    rule.operator !== "is_empty" && rule.operator !== "not_empty";
+
+                  return (
+                    <div
+                      key={rIdx}
+                      className="space-y-1.5 rounded-lg border bg-muted/25 p-2 text-xs"
+                    >
+                      <div className="flex items-center gap-1">
+                        <div className="min-w-0 flex-1">
+                          <VariableTemplateField
+                            nodeId={nodeId}
+                            placeholder="输入 / 选变量"
+                            value={rule.variable}
+                            onChange={(val) => updateRule(bIdx, rIdx, { variable: val })}
+                            className="h-7 bg-background text-xs"
+                          />
+                        </div>
+                        <select
+                          className="h-7 shrink-0 rounded-md border bg-background px-1.5 text-[11px]"
+                          value={rule.operator}
+                          onChange={(e) => updateRule(bIdx, rIdx, { operator: e.target.value })}
+                        >
+                          <option value="eq">等于</option>
+                          <option value="ne">不等于</option>
+                          <option value="contains">包含</option>
+                          <option value="gt">&gt;</option>
+                          <option value="gte">&gt;=</option>
+                          <option value="lt">&lt;</option>
+                          <option value="lte">&lt;=</option>
+                          <option value="is_empty">为空</option>
+                          <option value="not_empty">非空</option>
+                        </select>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          disabled={b.conditions.length <= 1}
+                          title={
+                            b.conditions.length <= 1 ? "每个分支至少保留 1 条条件" : "删除该条件"
+                          }
+                          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive disabled:opacity-30"
+                          onClick={() => removeRule(bIdx, rIdx)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+
+                      {needsValue && (
+                        <VariableTemplateField
+                          nodeId={nodeId}
+                          placeholder="输入比较值（支持 / 选变量）"
+                          value={String(rule.value ?? "")}
+                          onChange={(val) => updateRule(bIdx, rIdx, { value: val })}
+                          className="h-7 bg-background text-xs"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 分支底部操作：+ 添加条件 & 移除 ELIF 分支 */}
+            <div className="flex items-center justify-between pt-0.5">
               <Button
                 type="button"
-                variant="ghost"
-                size="icon"
-                onClick={() => onChange({ branches: branches.filter((_, i) => i !== idx) })}
+                variant="outline"
+                size="sm"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => addRule(bIdx)}
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Plus className="mr-1 h-3 w-3" />
+                添加条件
               </Button>
-            </div>
-            <VariableTemplateField
-              nodeId={nodeId}
-              placeholder="输入 / 选变量，如 {{start_1.score}}"
-              value={rule.variable}
-              onChange={(val) => updateFirstRule({ variable: val })}
-            />
-            <div className="flex gap-1.5">
-              <select
-                className="rounded border px-2 py-1"
-                value={rule.operator}
-                onChange={(e) => updateFirstRule({ operator: e.target.value })}
-              >
-                <option value="eq">==</option>
-                <option value="ne">!=</option>
-                <option value="gt">&gt;</option>
-                <option value="gte">&gt;=</option>
-                <option value="lt">&lt;</option>
-                <option value="lte">&lt;=</option>
-                <option value="contains">包含</option>
-                <option value="is_empty">为空</option>
-                <option value="not_empty">非空</option>
-              </select>
-              <div className="min-w-0 flex-1">
-                <VariableTemplateField
-                  nodeId={nodeId}
-                  placeholder="比较值（支持 / 选变量）"
-                  value={String(rule.value ?? "")}
-                  onChange={(val) => updateFirstRule({ value: val })}
-                />
-              </div>
+              {!isFirst && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+                  onClick={() => removeBranch(bIdx)}
+                >
+                  <Trash2 className="mr-1 h-3 w-3" />
+                  移除
+                </Button>
+              )}
             </div>
           </div>
         );
       })}
+
+      {/* 全宽 + ELIF 按钮（参考 Dify） */}
       <Button
         type="button"
-        variant="outline"
+        variant="secondary"
         size="sm"
-        className="w-full"
-        onClick={() =>
-          onChange({
-            branches: [
-              ...branches,
-              {
-                handle_id: `branch_${branches.length + 1}`,
-                logical_operator: "and",
-                conditions: [{ variable: "", operator: "eq", value: "" }],
-              },
-            ],
-          })
-        }
+        className="w-full font-medium"
+        onClick={addElifBranch}
       >
-        + 添加分支
+        <Plus className="mr-1 h-3.5 w-3.5" />
+        ELIF
       </Button>
+
+      {/* ELSE 否则 兜底分支说明区 */}
+      <div className="space-y-1 border-t pt-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-foreground">ELSE 否则</span>
+          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            else
+          </span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          用于定义当 IF 与所有 ELIF 条件均不满足时应执行的逻辑。
+        </p>
+      </div>
     </div>
   );
 }

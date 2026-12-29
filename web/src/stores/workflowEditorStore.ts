@@ -66,12 +66,12 @@ function defaultConfigFor(type: WorkflowNodeType): {
         config: {
           branches: [
             {
-              handle_id: "branch_1",
+              handle_id: "if",
               logical_operator: "and",
               conditions: [{ variable: "", operator: "eq", value: "" }],
             },
           ],
-          default_handle: "default",
+          default_handle: "else",
         },
       };
     case "http":

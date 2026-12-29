@@ -45,6 +45,18 @@ class Settings(BaseSettings):
     # 单用户每分钟最大上传文件数（防刷盘与带宽打满）
     FILE_UPLOAD_RATE_LIMIT_PER_MIN: int = 10
 
+    # ---- Elasticsearch 8 配置（节点运行轨迹日志 / 全文检索 / 定期清理）----
+    ES_URL: str = "http://localhost:9200"
+    # 生产环境开启 xpack.security.enabled=true 时填写；本地开发留空即可
+    ES_USERNAME: str = ""
+    ES_PASSWORD: str = ""
+    # 节点运行轨迹索引前缀，按月滚动建索引（例如 pandas-workflow-traces-2026.12）
+    ES_TRACE_INDEX_PREFIX: str = "pandas-workflow-traces"
+    # 轨迹日志保留天数：通过 ES8 ILM（Index Lifecycle Management）到期自动删除
+    ES_TRACE_RETENTION_DAYS: int = 30
+    # 单次 ES HTTP 请求超时时间（秒）
+    ES_TIMEOUT_SECONDS: float = 5.0
+
     # @property 装饰器：把方法伪装成只读属性，访问 settings.KEYS_DIR 时动态计算，不用加括号 ()
     @property
     def KEYS_DIR(self) -> Path:

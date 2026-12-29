@@ -9,7 +9,7 @@
  * 4. 仅当 Start 节点开启 file_upload_enabled 时展示回形针附件上传图标，上传至 MinIO（带限流与自动过期删除），
  *    并透传到 inputs.files（对应 {{startinput.files}}）；
  * 5. 完整实时 SSE 渲染（思考过程 reasoning 折叠块 + 打字机流式正文 + 节点进度徽章 + 耗时/Token 汇总）；
- * 6. 持续支持通过 URL 参数（?session_id=...&conv_xxx=...）与 iframe postMessage 传入会话变量（如第三方用户 ID）。
+ * 6. 持续支持通过 URL 参数（?conversation_id=...&conv_xxx=...）与 iframe postMessage 传入会话变量（如第三方用户 ID）。
  */
 import { Button } from "@/components/ui/button";
 import {
@@ -32,6 +32,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Flag,
   Loader2,
   MessageSquare,
   PanelLeftClose,
@@ -50,12 +51,24 @@ interface WorkflowWebAppViewProps {
   workflowId: string;
 }
 
+interface WebLlmSegment {
+  nodeId: string;
+  label: string;
+  reasoning: string;
+  text: string;
+  streaming: boolean;
+  durationMs?: number;
+}
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   files?: UploadedWorkflowFile[];
-  reasoning?: string;
+  /** 按执行顺序保存各 LLM 节点的流式思考过程与正文，避免多 LLM 节点输出粘连 */
+  llmSegments?: WebLlmSegment[];
+  /** 结束节点最终输出 */
+  endOutputText?: string;
   status?: "streaming" | "done" | "error";
   error?: string;
   activeNodes?: { nodeId: string; status: "running" | "succeeded" | "failed" }[];
@@ -65,6 +78,8 @@ interface ChatMessage {
 
 interface ChatSessionItem {
   id: string;
+  /** 后端自动生成并回传的 conversation_id（首轮发送前为 null，由系统自动生成） */
+  conversationId: string | null;
   title: string;
   messages: ChatMessage[];
   started: boolean;
@@ -126,12 +141,20 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // 多会话管理（在 useState 惰性初始化函数中生成默认 session_id，保持渲染纯函数）
+  // 多会话管理（conversationId 首轮留空由后端自动生成，并通过 run_started 回传后在后续轮次复用）
   const [sessions, setSessions] = useState<ChatSessionItem[]>(() => {
-    const sid = searchParams.get("session_id") || `web_${Date.now().toString(36)}`;
-    return [{ id: sid, title: "新对话", messages: [], started: false }];
+    const presetConvId = searchParams.get("conversation_id") || null;
+    return [
+      {
+        id: `local_${Date.now().toString(36)}`,
+        conversationId: presetConvId,
+        title: "新对话",
+        messages: [],
+        started: false,
+      },
+    ];
   });
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0]?.id ?? "web_0");
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0]?.id ?? "local_0");
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],
@@ -170,19 +193,26 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
       const data = event.data as
         | {
             type?: string;
-            sessionId?: string;
+            conversationId?: string;
             conversationVariables?: Record<string, unknown>;
           }
         | undefined;
       if (!data || data.type !== "way2ai:setConversationVariables") return;
-      if (typeof data.sessionId === "string" && data.sessionId.trim()) {
-        const sid = data.sessionId.trim();
-        setSessions((prev) =>
-          prev.some((s) => s.id === sid)
-            ? prev
-            : [{ id: sid, title: "外部会话", messages: [], started: false }, ...prev],
-        );
-        setActiveSessionId(sid);
+      if (typeof data.conversationId === "string" && data.conversationId.trim()) {
+        const cid = data.conversationId.trim();
+        setSessions((prev) => {
+          const existing = prev.find((s) => s.conversationId === cid);
+          if (existing) {
+            setActiveSessionId(existing.id);
+            return prev;
+          }
+          const newId = `ext_${Date.now().toString(36)}`;
+          setActiveSessionId(newId);
+          return [
+            { id: newId, conversationId: cid, title: "外部对话", messages: [], started: false },
+            ...prev,
+          ];
+        });
       }
       if (data.conversationVariables && typeof data.conversationVariables === "object") {
         setRawConvVars((prev) => {
@@ -207,11 +237,14 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
     return Array.from(names);
   }, [conversationVariables, rawConvVars]);
 
-  /** 开启全新对话 */
+  /** 开启全新对话（conversationId 置空，首轮由后端系统自动生成） */
   const handleNewChat = () => {
     if (streaming) abortRef.current?.abort();
-    const newId = `web_${Date.now().toString(36)}`;
-    setSessions((prev) => [{ id: newId, title: "新对话", messages: [], started: false }, ...prev]);
+    const newId = `local_${Date.now().toString(36)}`;
+    setSessions((prev) => [
+      { id: newId, conversationId: null, title: "新对话", messages: [], started: false },
+      ...prev,
+    ]);
     setActiveSessionId(newId);
     setQueryText("");
     setPendingFiles([]);
@@ -314,7 +347,7 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
               id: assistantMsgId,
               role: "assistant",
               content: "",
-              reasoning: "",
+              llmSegments: [],
               status: "streaming",
               activeNodes: [],
             },
@@ -358,9 +391,18 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
     abortRef.current = controller;
     setStreaming(true);
 
-    // 4. 实时消费 SSE 事件流，逐帧更新助手消息气泡
+    // 4. 实时消费 SSE 事件流，首轮记录后端自动生成的 conversation_id，逐帧更新助手消息气泡
     const onSSE = (evt: WorkflowSSEEvent) => {
-      if (evt.event === "node_started") {
+      if (evt.event === "run_started" && evt.data.conversation_id) {
+        const serverConvId = evt.data.conversation_id;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === currentSessionId && !s.conversationId
+              ? { ...s, conversationId: serverConvId }
+              : s,
+          ),
+        );
+      } else if (evt.event === "node_started") {
         patchAssistantMessage(currentSessionId, assistantMsgId, (m) => {
           const list = (m.activeNodes ?? []).filter((n) => n.nodeId !== evt.data.node_id);
           return {
@@ -371,40 +413,69 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
       } else if (evt.event === "node_finished") {
         patchAssistantMessage(currentSessionId, assistantMsgId, (m) => {
           const list = (m.activeNodes ?? []).filter((n) => n.nodeId !== evt.data.node_id);
+          const nextSegments = (m.llmSegments ?? []).map((seg) =>
+            seg.nodeId === evt.data.node_id
+              ? { ...seg, streaming: false, durationMs: evt.data.duration_ms }
+              : seg,
+          );
           return {
             ...m,
             activeNodes: [...list, { nodeId: evt.data.node_id, status: "succeeded" }],
+            llmSegments: nextSegments,
           };
         });
       } else if (evt.event === "node_failed") {
         patchAssistantMessage(currentSessionId, assistantMsgId, (m) => {
           const list = (m.activeNodes ?? []).filter((n) => n.nodeId !== evt.data.node_id);
+          const nextSegments = (m.llmSegments ?? []).map((seg) =>
+            seg.nodeId === evt.data.node_id ? { ...seg, streaming: false } : seg,
+          );
           return {
             ...m,
             activeNodes: [...list, { nodeId: evt.data.node_id, status: "failed" }],
+            llmSegments: nextSegments,
           };
         });
       } else if (evt.event === "llm_chunk") {
+        const targetNodeId = evt.data.node_id;
+        const nodeLabel = nodes.find((n) => n.id === targetNodeId)?.data.label || targetNodeId;
         patchAssistantMessage(currentSessionId, assistantMsgId, (m) => {
-          if (evt.data.chunk_type === "reasoning") {
-            return { ...m, reasoning: (m.reasoning ?? "") + evt.data.delta };
-          }
-          return { ...m, content: m.content + evt.data.delta };
+          const segments = m.llmSegments ?? [];
+          const exists = segments.some((s) => s.nodeId === targetNodeId);
+          const nextSegments = exists
+            ? segments.map((s) =>
+                s.nodeId === targetNodeId
+                  ? evt.data.chunk_type === "reasoning"
+                    ? { ...s, reasoning: s.reasoning + evt.data.delta, streaming: true }
+                    : { ...s, text: s.text + evt.data.delta, streaming: true }
+                  : s,
+              )
+            : [
+                ...segments,
+                {
+                  nodeId: targetNodeId,
+                  label: nodeLabel,
+                  reasoning: evt.data.chunk_type === "reasoning" ? evt.data.delta : "",
+                  text: evt.data.chunk_type === "text" ? evt.data.delta : "",
+                  streaming: true,
+                },
+              ];
+          return { ...m, llmSegments: nextSegments };
         });
       } else if (evt.event === "run_finished") {
         patchAssistantMessage(currentSessionId, assistantMsgId, (m) => {
-          // 若工作流没有流式输出（例如纯 HTTP/End 节点），则兜底展示 End 节点的 out_text 或完整 outputs
-          let finalContent = m.content;
-          if (!finalContent.trim()) {
-            const outText = evt.data.outputs?.out_text;
-            finalContent =
-              typeof outText === "string" && outText.trim()
-                ? outText
-                : JSON.stringify(evt.data.outputs, null, 2);
-          }
+          const outputs = evt.data.outputs ?? {};
+          const rawOutText = outputs.out_text;
+          const endOutputText =
+            typeof rawOutText === "string"
+              ? rawOutText
+              : Object.keys(outputs).length > 0
+                ? JSON.stringify(outputs, null, 2)
+                : "";
           return {
             ...m,
-            content: finalContent,
+            llmSegments: (m.llmSegments ?? []).map((s) => ({ ...s, streaming: false })),
+            endOutputText,
             status: "done",
             durationMs: evt.data.duration_ms,
             totalTokens: evt.data.total_tokens_in + evt.data.total_tokens_out,
@@ -413,6 +484,7 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
       } else if (evt.event === "run_failed") {
         patchAssistantMessage(currentSessionId, assistantMsgId, (m) => ({
           ...m,
+          llmSegments: (m.llmSegments ?? []).map((s) => ({ ...s, streaming: false })),
           status: "error",
           error: evt.data.error,
         }));
@@ -425,7 +497,7 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
         {
           mode: "debug",
           inputs,
-          session_id: currentSessionId,
+          conversation_id: activeSession?.conversationId ?? undefined,
           conversation_variables: Object.keys(convPayload).length > 0 ? convPayload : undefined,
         },
         onSSE,
@@ -667,48 +739,93 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
                         </div>
                       )}
 
-                      {/* 可折叠的推理思考过程（实时流式追加） */}
-                      {msg.reasoning && (
-                        <div className="rounded-lg border bg-white/80 text-xs text-slate-500">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedReasoning((prev) => ({
-                                ...prev,
-                                [msg.id]: !prev[msg.id],
-                              }))
-                            }
-                            className="flex w-full items-center gap-1.5 px-2.5 py-1.5 font-medium text-slate-600"
+                      {/* 按 LLM 节点分别展示各自的思考过程与实时流式正文 */}
+                      {(msg.llmSegments ?? []).map((seg) => {
+                        const reasonKey = `${msg.id}:${seg.nodeId}`;
+                        return (
+                          <div
+                            key={seg.nodeId}
+                            className="space-y-1.5 rounded-xl border bg-white p-3"
                           >
-                            {expandedReasoning[msg.id] ? (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            )}
-                            <span>深度思考过程</span>
-                          </button>
-                          {expandedReasoning[msg.id] && (
-                            <div className="whitespace-pre-wrap border-t px-2.5 py-2 leading-relaxed">
-                              {msg.reasoning}
+                            <div className="flex items-center justify-between text-xs text-slate-500">
+                              <span className="flex items-center gap-1.5 font-medium text-indigo-600">
+                                <Bot className="h-3.5 w-3.5" />
+                                <span>{seg.label}</span>
+                                <span className="font-mono text-[11px] text-slate-400">
+                                  ({seg.nodeId})
+                                </span>
+                              </span>
+                              {seg.streaming ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
+                              ) : seg.durationMs !== undefined ? (
+                                <span className="text-[11px]">{seg.durationMs}ms</span>
+                              ) : null}
                             </div>
-                          )}
+
+                            {seg.reasoning && (
+                              <div className="rounded-lg border bg-slate-50/80 text-xs text-slate-500">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedReasoning((prev) => ({
+                                      ...prev,
+                                      [reasonKey]: !prev[reasonKey],
+                                    }))
+                                  }
+                                  className="flex w-full items-center gap-1.5 px-2.5 py-1.5 font-medium text-slate-600"
+                                >
+                                  {expandedReasoning[reasonKey] ? (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>深度思考过程</span>
+                                </button>
+                                {expandedReasoning[reasonKey] && (
+                                  <div className="whitespace-pre-wrap border-t px-2.5 py-2 leading-relaxed">
+                                    {seg.reasoning}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {seg.text && (
+                              <div className="whitespace-pre-wrap leading-relaxed text-slate-800">
+                                {seg.text}
+                                {seg.streaming && (
+                                  <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-blue-500 align-middle" />
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {/* 结束节点最终输出 */}
+                      {msg.endOutputText !== undefined && msg.status === "done" && (
+                        <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/40 p-3">
+                          <div className="flex items-center gap-1.5 text-xs font-medium text-rose-700">
+                            <Flag className="h-3.5 w-3.5" />
+                            <span>结束节点输出</span>
+                          </div>
+                          <div className="whitespace-pre-wrap leading-relaxed text-slate-800">
+                            {msg.endOutputText || "（空输出）"}
+                          </div>
                         </div>
                       )}
 
-                      {/* 实时 SSE 正文内容 */}
-                      {msg.content ? (
-                        <div className="whitespace-pre-wrap leading-relaxed">
-                          {msg.content}
-                          {msg.status === "streaming" && (
-                            <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-blue-500 align-middle" />
-                          )}
-                        </div>
-                      ) : msg.status === "streaming" ? (
+                      {msg.status === "streaming" && (msg.llmSegments ?? []).length === 0 && (
                         <div className="flex items-center gap-1.5 text-xs text-slate-400">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           <span>正在思考与生成中...</span>
                         </div>
-                      ) : null}
+                      )}
+
+                      {msg.content && (msg.llmSegments ?? []).length === 0 && msg.endOutputText === undefined && (
+                        <div className="whitespace-pre-wrap leading-relaxed text-slate-800">
+                          {msg.content}
+                        </div>
+                      )}
 
                       {msg.error && (
                         <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
@@ -841,8 +958,12 @@ export function WorkflowWebAppView({ workflowId }: WorkflowWebAppViewProps) {
           </DialogHeader>
           <div className="space-y-4 text-xs">
             <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">当前 session_id</Label>
-              <Input value={activeSessionId} readOnly className="h-8 font-mono text-xs" />
+              <Label className="text-xs text-muted-foreground">当前对话 ID（conversation_id）</Label>
+              <Input
+                value={activeSession?.conversationId || "发送首条消息后由系统自动生成"}
+                readOnly
+                className="h-8 font-mono text-xs"
+              />
             </div>
 
             {customStartVars.length > 0 && (

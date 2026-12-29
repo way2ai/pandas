@@ -1,66 +1,21 @@
 """
 对象存储封装：
-1. TraceStorage：工作流节点运行轨迹 JSON 存储（本地磁盘）；
-2. WorkflowFileStorage：工作流上传附件存储（优先 MinIO S3 兼容协议 + 自动配置 Bucket Lifecycle 到期自动删除；
-   当本地开发未启动 MinIO 容器时，优雅降级到本地 api/.uploads/ 并按 expires_at 自动清理过期文件）。
+WorkflowFileStorage：工作流上传附件存储（优先 MinIO S3 兼容协议 + 自动配置 Bucket Lifecycle 到期自动删除；
+当本地开发未启动 MinIO 容器时，优雅降级到本地 api/.uploads/ 并按 expires_at 自动清理过期文件）。
+
+注：节点运行轨迹日志（Trace）已全面迁移至 Elasticsearch 8，见 app/extensions/elasticsearch.py。
 """
 
 import base64
 import datetime
 import hashlib
 import hmac
-import json
 import time
-from abc import ABC, abstractmethod
-from pathlib import Path
-from typing import Any
 from urllib.parse import quote
 
 import httpx
 
 from app.configs.settings import BASE_DIR, settings
-
-
-class BaseTraceStorage(ABC):
-    """Trace 存储抽象基类（Phase 1 用本地文件，生产可无缝切换 MinIO / S3 / ES）"""
-
-    @abstractmethod
-    def save_json(self, key: str, data: dict[str, Any]) -> None:
-        """保存 JSON 数据到指定对象键"""
-        ...
-
-    @abstractmethod
-    def load_json(self, key: str) -> dict[str, Any] | None:
-        """按对象键读取 JSON 数据；不存在时返回 None"""
-        ...
-
-
-class LocalTraceStorage(BaseTraceStorage):
-    """基于本地磁盘目录的 Trace 存储实现（存放在 api/.traces/ 下）"""
-
-    def __init__(self, root_dir: Path | None = None) -> None:
-        self._root = (root_dir or (BASE_DIR / ".traces")).resolve()
-
-    def _safe_path(self, key: str) -> Path:
-        """防路径穿越安全校验：确保拼接后的真实路径一定落在 root 目录内"""
-        target = (self._root / key).resolve()
-        if not target.is_relative_to(self._root):
-            raise ValueError(f"非法的存储路径: {key}")
-        return target
-
-    def save_json(self, key: str, data: dict[str, Any]) -> None:
-        path = self._safe_path(key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8"
-        )
-
-    def load_json(self, key: str) -> dict[str, Any] | None:
-        path = self._safe_path(key)
-        if not path.exists():
-            return None
-        return json.loads(path.read_text(encoding="utf-8"))
-
 
 # ---------------- MinIO (S3v4) + 生命周期自动过期附件存储 ----------------
 
@@ -277,6 +232,5 @@ class WorkflowFileStorage:
         return "local"
 
 
-# 全局默认存储实例
-trace_storage: BaseTraceStorage = LocalTraceStorage()
+# 全局默认附件存储实例
 workflow_file_storage = WorkflowFileStorage()

@@ -30,7 +30,7 @@ export interface GraphEdge {
   sourceHandle?: string | null;
 }
 
-/** 自定义会话变量（在同一个 session_id 会话期间持久化生效，节点内通过 {{conversation.xxx}} 引用） */
+/** 自定义会话变量（在同一个 conversation_id 对话期间持久化生效，节点内通过 {{conversation.xxx}} 引用） */
 export interface ConversationVariable {
   name: string;
   type: "string" | "number" | "boolean" | "object" | "array";
@@ -86,7 +86,7 @@ export interface WorkflowValidateResult {
 export type WorkflowSSEEvent =
   | {
       event: "run_started";
-      data: { run_id: string; started_at: string };
+      data: { run_id: string; conversation_id?: string; started_at: string };
     }
   | {
       event: "node_started";
@@ -233,7 +233,7 @@ export interface WorkflowResumeRequest {
 export interface WorkflowRunRequest {
   mode: "debug" | "published";
   inputs: Record<string, unknown>;
-  session_id?: string | null;
+  conversation_id?: string | null;
   conversation_variables?: Record<string, unknown>;
   draft_graph?: Record<string, unknown> | null;
 }
@@ -242,7 +242,7 @@ export interface WorkflowRunListItem {
   id: string;
   workflow_id: string;
   trigger_type: string;
-  session_id: string | null;
+  conversation_id: string | null;
   status: string;
   total_steps: number;
   total_cost_usd: number;

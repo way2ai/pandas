@@ -1,6 +1,6 @@
 /**
  * 右侧「会话变量」抽屉（参考 Dify 编排页右侧会话变量面板）：
- * - 允许用户在编排期自定义会话级变量（名称、类型、默认值、描述），在同一个 session_id 会话期间持久化生效；
+ * - 允许用户在编排期自定义会话级变量（名称、类型、默认值、描述），在同一个 conversation_id 对话期间持久化生效；
  * - 节点内输入 "/" 即可通过 {{conversation.变量名}} 引用；
  * - Web 入口与 API 入口均支持传入初始/覆盖值（如第三方用户 ID）。
  */
@@ -157,8 +157,8 @@ export function ConversationVariablesPanel({ onClose }: ConversationVariablesPan
           </div>
           <p>
             会话变量用于存储多轮会话期间共享的上下文信息（如第三方用户 ID、租户标识、用户偏好等），在同一个{" "}
-            <code className="rounded bg-background px-1 font-mono text-[11px]">session_id</code>{" "}
-            会话期间持久化生效。任意节点输入{" "}
+            <code className="rounded bg-background px-1 font-mono text-[11px]">conversation_id</code>{" "}
+            对话期间持久化生效。任意节点输入{" "}
             <code className="rounded bg-background px-1 font-mono text-[11px]">/</code>{" "}
             即可引用。
           </p>

@@ -30,7 +30,7 @@ class QueuedWorkflowJob:
     workflow_id: uuid.UUID
     dsl: GraphDSL
     inputs: dict[str, Any]
-    session_id: str | None = None
+    conversation_id: str | None = None
     conversation_variables: dict[str, Any] | None = None
 
 
@@ -125,7 +125,7 @@ class FairWorkflowQueue:
                             dsl=job.dsl,
                             inputs=job.inputs,
                             sse=sse,
-                            session_id=job.session_id,
+                            conversation_id=job.conversation_id,
                             conversation_variables=job.conversation_variables,
                         )
                     )

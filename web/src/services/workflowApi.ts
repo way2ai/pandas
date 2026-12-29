@@ -21,7 +21,7 @@ import type {
  *
  * 参数:
  *   workflowId: 目标工作流 UUID
- *   body: 运行入参（mode / inputs / session_id / draft_graph）
+ *   body: 运行入参（mode / inputs / conversation_id / conversation_variables / draft_graph）
  *   onEvent: 每解析出一帧完整 SSE 事件时的回调函数
  *   signal: 可选 AbortSignal，用户点击“停止运行”时立刻断开连接并触发后端取消任务
  */

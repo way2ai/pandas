@@ -66,8 +66,8 @@ class WorkflowRunRequest(BaseModel):
     mode: Literal["debug", "published"] = "debug"
     # 传给 start 节点的初始入参
     inputs: dict[str, Any] = Field(default_factory=dict)
-    # 可选会话分组 ID（用于多轮会话历史归组与会话变量持久化）
-    session_id: str | None = Field(default=None, max_length=100)
+    # 可选对话分组 ID（未传时由系统自动生成 UUID7，用于多轮对话归组与会话变量持久化）
+    conversation_id: str | None = Field(default=None, max_length=100)
     # 可选：本次触发时传入/覆盖的会话变量（例如第三方用户 ID、外部上下文），会话期间持久化生效
     conversation_variables: dict[str, Any] = Field(default_factory=dict)
     # 可选：前端调试时可直接传当前未保存的画布草稿
@@ -81,7 +81,7 @@ class WorkflowRunListItem(BaseModel):
     id: uuid.UUID
     workflow_id: uuid.UUID
     trigger_type: str
-    session_id: str | None
+    conversation_id: str | None
     status: str
     total_steps: int
     total_tokens_in: int

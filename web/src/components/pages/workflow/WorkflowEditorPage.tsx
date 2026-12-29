@@ -100,6 +100,12 @@ export default function WorkflowEditorPage() {
   const [showDebug, setShowDebug] = useState(false);
   const [showConvVars, setShowConvVars] = useState(false);
 
+  /** 关闭调试抽屉并清空画布上的运行态高亮与耗时徽章 */
+  const closeDebug = () => {
+    setShowDebug(false);
+    resetRun();
+  };
+
   // useMemo 派生带动画状态的边列表：不污染编辑态 edges，只在运行态变化时重新计算
   const displayEdges = useMemo(
     () =>
@@ -247,7 +253,7 @@ export default function WorkflowEditorPage() {
                   size="sm"
                   onClick={() => {
                     selectNode(null);
-                    setShowDebug(false);
+                    if (showDebug) closeDebug();
                     setShowConvVars((v) => !v);
                   }}
                 >
@@ -284,10 +290,14 @@ export default function WorkflowEditorPage() {
                   variant={showDebug ? "default" : "secondary"}
                   size="sm"
                   onClick={() => {
-                    // 打开调试抽屉时收起节点配置与会话变量面板，避免右侧抽屉冲突
-                    selectNode(null);
-                    setShowConvVars(false);
-                    setShowDebug((v) => !v);
+                    // 切换调试抽屉：关闭时清空画布执行链路高亮；打开时收起节点配置与会话变量面板
+                    if (showDebug) {
+                      closeDebug();
+                    } else {
+                      selectNode(null);
+                      setShowConvVars(false);
+                      setShowDebug(true);
+                    }
                   }}
                 >
                   <Play className="mr-1 h-4 w-4" />
@@ -339,7 +349,7 @@ export default function WorkflowEditorPage() {
                   onEdgesChange={onEdgesChange}
                   onConnect={onConnect}
                   onNodeClick={(_, node) => {
-                    setShowDebug(false);
+                    if (showDebug) closeDebug();
                     setShowConvVars(false);
                     selectNode(node.id);
                   }}
@@ -353,7 +363,7 @@ export default function WorkflowEditorPage() {
               </div>
 
               {showDebug ? (
-                <DebugRunPanel onClose={() => setShowDebug(false)} />
+                <DebugRunPanel onClose={closeDebug} />
               ) : showConvVars ? (
                 <ConversationVariablesPanel onClose={() => setShowConvVars(false)} />
               ) : (

@@ -112,10 +112,10 @@ export const SYSTEM_GLOBAL_VARIABLES: VariableFieldMeta[] = [
     isFixed: true,
   },
   {
-    name: "session_id",
+    name: "conversation_id",
     type: "string",
     description:
-      "多轮会话分组 ID（由触发运行时的 session_id 参数传入，未传时为空字符串）。常用于串联同一用户的多轮对话上下文。",
+      "多轮对话唯一 ID（首次对话由系统自动生成，后续轮次自动沿用）。常用于串联同一用户的多轮上下文与会话变量。",
     isFixed: true,
   },
   {
@@ -411,7 +411,7 @@ export function getAvailableVariableGroups(
         type: v.type,
         description:
           v.description?.trim() ||
-          "自定义会话变量：在同一个 session_id 会话期间持久化生效，可通过 Web/API 入口传入。",
+          "自定义会话变量：在同一个 conversation_id 对话期间持久化生效，可通过 Web/API 入口传入。",
         isFixed: true,
       })),
     });

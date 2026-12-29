@@ -62,7 +62,7 @@ class GraphEdge(BaseModel):
     source_handle: str | None = Field(default=None, alias="sourceHandle")
 
 
-# 会话变量声明（存储于 GraphDSL 顶层，运行期在同一个 session_id 会话期间生效）
+# 会话变量声明（存储于 GraphDSL 顶层，运行期在同一个 conversation_id 对话期间生效）
 class ConversationVariable(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     type: Literal["string", "number", "boolean", "object", "array"] = "string"
@@ -130,7 +130,7 @@ RESERVED_NAMESPACES: frozenset[str] = frozenset(
     }
 )
 SYSTEM_GLOBAL_FIELDS: frozenset[str] = frozenset(
-    {"workflow_id", "session_id", "workflow_run_id"}
+    {"workflow_id", "conversation_id", "workflow_run_id"}
 )
 INPUT_BUILTIN_FIELDS: frozenset[str] = frozenset({"query", "files"})
 

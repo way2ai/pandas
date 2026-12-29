@@ -116,20 +116,20 @@ async def invalidate_workspace_member_role(workspace_id: str, user_id: str) -> N
 
 
 async def get_workflow_conversation_vars(
-    workspace_id: str, workflow_id: str, session_id: str
+    workspace_id: str, workflow_id: str, conversation_id: str
 ) -> dict[str, Any]:
     """
-    从 Redis 读取指定工作流在当前 session_id 下已持久化的会话变量。
+    从 Redis 读取指定工作流在当前 conversation_id 下已持久化的会话变量。
 
     参数:
         workspace_id: 工作空间 UUID 字符串
         workflow_id: 工作流 UUID 字符串
-        session_id: 会话 ID
+        conversation_id: 对话 ID
 
     返回:
         会话变量字典；未命中或 Redis 异常时返回空字典
     """
-    key = f"{WORKFLOW_CONV_PREFIX}{workspace_id}:{workflow_id}:{session_id}"
+    key = f"{WORKFLOW_CONV_PREFIX}{workspace_id}:{workflow_id}:{conversation_id}"
     try:
         raw = await redis_client.get(key)
         if not raw:
@@ -143,20 +143,20 @@ async def get_workflow_conversation_vars(
 async def set_workflow_conversation_vars(
     workspace_id: str,
     workflow_id: str,
-    session_id: str,
+    conversation_id: str,
     variables: dict[str, Any],
 ) -> None:
     """
-    将合并后的会话变量写入 Redis（按 session_id 隔离，带 TTL 自动过期），
-    保证同一会话后续轮次自动继承这些变量。
+    将合并后的会话变量写入 Redis（按 conversation_id 隔离，带 TTL 自动过期），
+    保证同一对话后续轮次自动继承这些变量。
 
     参数:
         workspace_id: 工作空间 UUID 字符串
         workflow_id: 工作流 UUID 字符串
-        session_id: 会话 ID
+        conversation_id: 对话 ID
         variables: 待持久化的会话变量字典
     """
-    key = f"{WORKFLOW_CONV_PREFIX}{workspace_id}:{workflow_id}:{session_id}"
+    key = f"{WORKFLOW_CONV_PREFIX}{workspace_id}:{workflow_id}:{conversation_id}"
     try:
         await redis_client.set(
             key,

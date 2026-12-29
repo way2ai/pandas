@@ -200,7 +200,7 @@ async def workflow_runs(
     limit: int = Query(default=10, ge=1, le=20),
     time_range: Literal["today", "7d", "30d"] | None = Query(default=None, alias="range"),
     status: str | None = None,
-    session_id: str | None = None,
+    conversation_id: str | None = None,
 ):
     result = await service.list_workflow_runs(
         db,
@@ -210,7 +210,7 @@ async def workflow_runs(
         limit=limit,
         time_range=time_range,
         status=status,
-        session_id=session_id,
+        conversation_id=conversation_id,
     )
     return ok(result.model_dump(mode="json"))
 
@@ -395,7 +395,9 @@ async def run_workflow(
     )
 
     # 2. 抢占单工作流 Redis 并发槽位（最多同时 3 个），超限直接 429 快速拒绝，不碰数据库！
+    # 对话 ID 未传时由系统自动生成 UUID7（并在 run_started SSE 事件中回传给前端供多轮复用）
     run_id = generate_uuid7()
+    conversation_id = (body.conversation_id or "").strip() or str(generate_uuid7())
     acquired = await workflow_limiter.acquire(
         str(workspace_id), str(workflow_id), str(run_id)
     )
@@ -414,7 +416,7 @@ async def run_workflow(
             inputs=body.inputs,
             trigger_type="api" if is_api_key else body.mode,
             end_user_id=end_user_id,
-            session_id=body.session_id,
+            conversation_id=conversation_id,
         )
     except Exception:
         await workflow_limiter.release(
@@ -432,7 +434,7 @@ async def run_workflow(
             dsl=dsl,
             inputs=body.inputs,
             sse=sse,
-            session_id=body.session_id,
+            conversation_id=conversation_id,
             conversation_variables=body.conversation_variables,
         )
     )

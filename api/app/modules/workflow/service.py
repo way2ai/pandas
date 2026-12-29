@@ -2,7 +2,6 @@
 工作流模块核心业务逻辑层（不依赖 FastAPI HTTP 对象，纯业务规则）
 """
 
-import asyncio
 import datetime
 import hashlib
 import hmac
@@ -26,7 +25,7 @@ from sqlalchemy.orm import (
 
 from app.core.response import BusinessError
 from app.extensions.database import AsyncSessionLocal
-from app.extensions.storage import trace_storage
+from app.extensions.elasticsearch import es_trace_storage
 from app.models.base import generate_uuid7
 from app.models.workflow import Workflow, WorkflowRun, WorkflowTrigger, WorkflowVersion
 from app.modules.workflow.engine.validator import (
@@ -381,7 +380,7 @@ async def list_workflow_runs(
     limit: int = 10,
     time_range: str | None = None,
     status: str | None = None,
-    session_id: str | None = None,
+    conversation_id: str | None = None,
 ) -> WorkflowRunListResult:
     """
     游标分页查询工作流运行历史（强制上限 max_limit=20，支持 today/7d/30d 筛选，且 defer 跳过大 JSONB 字段）。
@@ -410,8 +409,8 @@ async def list_workflow_runs(
         stmt = stmt.where(WorkflowRun.created_at <= end_dt)
     if status:
         stmt = stmt.where(WorkflowRun.status == status)
-    if session_id:
-        stmt = stmt.where(WorkflowRun.session_id == session_id)
+    if conversation_id:
+        stmt = stmt.where(WorkflowRun.conversation_id == conversation_id)
 
     # 解析游标 "2026-12-19T10:00:00+00:00|uuid" 并用 SQL 元组比较精确翻页
     if cursor:
@@ -473,12 +472,12 @@ async def get_workflow_run_trace(
     if run is None:
         raise BusinessError("运行记录不存在", code=404)
 
-    # 若尚未落盘 Trace，返回空轨迹而不是报错
+    # 若尚未写入 ES8 Trace，返回空轨迹而不是报错
     if not run.trace_object_key:
         return {"run_id": str(run.id), "events": []}
 
-    # 用线程池读取本地磁盘 JSON，避免阻塞事件循环
-    trace = await asyncio.to_thread(trace_storage.load_json, run.trace_object_key)
+    # 原生异步按 "{index_name}/{run_id}" 做 ES8 主键 O(1) 直查（无需线程池）
+    trace = await es_trace_storage.load_trace(run.trace_object_key)
     return trace or {"run_id": str(run.id), "events": []}
 
 
@@ -675,7 +674,7 @@ async def get_workflow_metrics(
         time_range=time_range, start_date=start_date, end_date=end_date
     )
 
-    session_expr = func.coalesce(WorkflowRun.session_id, cast(WorkflowRun.id, String))
+    session_expr = func.coalesce(WorkflowRun.conversation_id, cast(WorkflowRun.id, String))
 
     stmt = select(
         func.count(WorkflowRun.id).label("total_runs"),

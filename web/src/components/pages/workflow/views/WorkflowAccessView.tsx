@@ -287,15 +287,14 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
     [sampleConvObj],
   );
 
-  // Web 嵌入代码片段：1) 气泡脚本（支持传入 sessionId & conversationVariables）  2) iframe（支持 URL conv_ 参数与 postMessage）
+  // Web 嵌入代码片段：1) 气泡脚本（支持传入 conversationVariables）  2) iframe（支持 URL conv_ 参数与 postMessage）
   const bubbleScriptCode = `<script>
   window.way2aiChatbotConfig = {
     workflowId: "${workflowId}",
     baseUrl: "${origin}",
     title: "${workflowName || "AI 助手"}",
     position: "bottom-right",
-    sessionId: "sess_user_1001",
-    // 传入自定义会话变量（如第三方用户 ID），会话期间自动持久化生效
+    // 传入自定义会话变量（如第三方用户 ID），对话期间自动持久化生效（conversation_id 由系统自动生成）
     conversationVariables: ${JSON.stringify(sampleConvObj, null, 4).replace(/\n/g, "\n    ")}
   };
 </script>
@@ -303,7 +302,7 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
 
   const iframeEmbedCode = `<iframe
   id="way2ai-workflow-frame"
-  src="${webAppUrl}?embed=1&session_id=sess_user_1001&${sampleConvQuery}"
+  src="${webAppUrl}?embed=1&${sampleConvQuery}"
   style="width: 100%; height: 100%; min-height: 680px; border: 0; border-radius: 12px;"
   allow="microphone; clipboard-write"
 ></iframe>
@@ -311,13 +310,12 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
 <script>
   document.getElementById("way2ai-workflow-frame").contentWindow.postMessage({
     type: "way2ai:setConversationVariables",
-    sessionId: "sess_user_1001",
     conversationVariables: ${JSON.stringify(sampleConvObj)}
   }, "${origin}");
 </script>
 -->`;
 
-  // 开放 API cURL 调用示例（支持标准 Authorization: Bearer app-xxx，无需 X-Way2ai-Workspace-Id）
+  // 开放 API cURL 调用示例（支持标准 Authorization: Bearer app-xxx，conversation_id 首轮可省略由系统自动生成）
   const apiCurlSnippet = `curl -X POST "${apiEndpoint}" \\
   -H "Content-Type: application/json" \\
   -H "Accept: text/event-stream" \\
@@ -325,7 +323,7 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
   -d '{
     "mode": "published",
     "inputs": { "query": "你好" },
-    "session_id": "sess_demo_001",
+    "conversation_id": "",
     "conversation_variables": ${JSON.stringify(sampleConvObj)}
   }'`;
 
@@ -427,7 +425,7 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
                 <div className="text-[11px] text-muted-foreground">
                   支持通过 URL 参数传递会话变量：
                   <code className="ml-1 rounded bg-muted px-1 font-mono text-[10px]">
-                    ?session_id=xxx&amp;{sampleConvQuery}
+                    ?{sampleConvQuery}
                   </code>
                 </div>
               </div>

@@ -1,18 +1,18 @@
 """
+工作流执行引擎 Runner
 
 三大原则：
 1. 短事务原则
-2. 同步磁盘 I/O 不阻塞事件循环
+2. 异步非阻塞写入 ES8 轨迹日志
 3. finally: await sse.close() 兜底铁律
 
 短事务：
     - 一次工作流可能跑 30~60 秒（在等 LLM 输出）。如果从头到尾捏着路由注入的 db 不放，并发一高数据库连接池瞬间就被占光！
     - 正确做法：用 AsyncSessionLocal() 开极短的独立事务
 
-同步磁盘 I/O 不阻塞事件循环（asyncio.to_thread）：
-    - trace_storage.save_json(...) 是同步写磁盘函数
-    - await asyncio.to_thread(trace_storage.save_json, key, data)
-    可以把它丢给后台线程池执行
+异步非阻塞写入 ES8 轨迹日志：
+    - 通过 es_trace_storage.save_trace(...) 复用共享 httpx.AsyncClient 连接池直接 async/await 写入 ES8
+    - 不阻塞事件循环，且写入失败时仅记录日志告警，绝不阻断 PG 终态回写与 SSE 关闭
 
 finally: await sse.close() 兜底铁律
     - 无论工作流成功、节点报错、还是前端断开取消（asyncio.CancelledError）
@@ -21,6 +21,7 @@ finally: await sse.close() 兜底铁律
 
 import asyncio
 import datetime
+import logging
 import time
 import uuid
 from typing import Any
@@ -31,7 +32,7 @@ from sqlalchemy import update
 from app.extensions import cache
 from app.extensions.checkpointer import get_checkpointer
 from app.extensions.database import AsyncSessionLocal
-from app.extensions.storage import trace_storage
+from app.extensions.elasticsearch import es_trace_storage
 from app.models.base import generate_uuid7
 from app.models.workflow import WorkflowRun
 from app.modules.workflow.engine.compiler import compile_graph
@@ -39,6 +40,8 @@ from app.modules.workflow.engine.limiter import workflow_limiter
 from app.modules.workflow.engine.nodes import NodeContext
 from app.modules.workflow.engine.sse import SSEStream
 from app.modules.workflow.engine.validator import GraphDSL
+
+logger = logging.getLogger(__name__)
 
 # 敏感 HTTP 头名称集合（全小写匹配，对照 workflow.md 安全要求：落盘前自动打码）
 SENSITIVE_KEYS = {"authorization", "cookie", "set-cookie", "x-api-key", "api-key"}
@@ -77,6 +80,60 @@ def _mask_sensitive(obj: Any) -> Any:
     return obj
 
 
+async def _persist_trace_to_es(
+    *,
+    run_id: str,
+    workspace_id: str,
+    workflow_id: str,
+    status: str,
+    trace_events: list[dict[str, Any]],
+    duration_ms: int,
+    total_steps: int = 0,
+    total_tokens_in: int = 0,
+    total_tokens_out: int = 0,
+    failed_node_id: str | None = None,
+    error_message: str | None = None,
+) -> str | None:
+    """
+    脱敏并异步写入节点运行轨迹到 Elasticsearch 8。
+    兜底保护：若 ES8 临时不可用，仅记录错误日志并返回 None，避免阻断主流程回写 PG 终态和关闭 SSE。
+
+    参数:
+        run_id: 运行实例 ID
+        workspace_id: 工作空间 ID
+        workflow_id: 工作流 ID
+        status: 运行状态
+        trace_events: 原始节点轨迹事件列表
+        duration_ms: 执行耗时（毫秒）
+        total_steps: 总执行步数
+        total_tokens_in: 总输入 Token 数
+        total_tokens_out: 总输出 Token 数
+        failed_node_id: 失败节点 ID
+        error_message: 错误信息
+
+    返回:
+        写入成功时返回 ES8 定位键 "{index_name}/{run_id}"，写入失败时返回 None
+    """
+    masked_events = _mask_sensitive(trace_events)
+    try:
+        return await es_trace_storage.save_trace(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            workflow_id=workflow_id,
+            status=status,
+            events=masked_events,
+            duration_ms=duration_ms,
+            total_steps=total_steps,
+            total_tokens_in=total_tokens_in,
+            total_tokens_out=total_tokens_out,
+            failed_node_id=failed_node_id,
+            error_message=error_message[:MAX_ERROR_LEN] if error_message else None,
+        )
+    except Exception:
+        logger.exception("写入 ES8 节点运行轨迹失败 run_id=%s", run_id)
+        return None
+
+
 async def create_run_record(
     *,
     workspace_id: uuid.UUID,
@@ -86,7 +143,7 @@ async def create_run_record(
     version_id: uuid.UUID | None = None,
     trigger_type: str = "debug",
     end_user_id: str | None = None,
-    session_id: str | None = None,
+    conversation_id: str | None = None,
 ) -> uuid.UUID:
     """
     独立短事务 1：工作流启动前在 workflow_runs 表插入一条 status='running' 记录。
@@ -103,7 +160,7 @@ async def create_run_record(
             version_id=version_id,
             trigger_type=trigger_type,
             end_user_id=end_user_id,
-            session_id=session_id,
+            conversation_id=conversation_id,
             status="running",
             inputs=inputs,
         )
@@ -161,7 +218,7 @@ async def execute_workflow_run(
     dsl: GraphDSL,
     inputs: dict[str, Any],
     sse: SSEStream,
-    session_id: str | None = None,
+    conversation_id: str | None = None,
     conversation_variables: dict[str, Any] | None = None,
     resume_value: dict[str, Any] | None = None,
     is_retry: bool = False,
@@ -169,13 +226,13 @@ async def execute_workflow_run(
     # 局部变量
     ## 运行id
     run_id_str = str(run_id)
-    ## 运行轨迹key（落盘 JSON 文件名，按 workspace_id 隔离目录）
-    trace_key = f"{workspace_id}/{workflow_id}/{run_id_str}.json"
+    workspace_id_str = str(workspace_id)
+    workflow_id_str = str(workflow_id)
     ## 计时器
     t0 = time.perf_counter()
-    ## 轨迹事件列表（落盘 JSON 内容）
+    ## 轨迹事件列表（写入 ES8）
     trace_events: list[dict[str, Any]] = []
-    ## 统计字典（落盘 JSON 内容）
+    ## 统计字典
     stats = {"tokens_in": 0, "tokens_out": 0, "failed_node_id": None}
 
     # 事件监听 trace_events / stats / sse
@@ -214,6 +271,7 @@ async def execute_workflow_run(
             "run_started",
             {
                 "run_id": run_id_str,
+                "conversation_id": conversation_id or "",
                 "started_at": datetime.datetime.now(datetime.UTC).isoformat(),
             },
         )
@@ -235,23 +293,23 @@ async def execute_workflow_run(
         elif is_retry:
             graph_input = None
         else:
-            # 合并会话变量（优先级：DSL 默认值 < Redis 已持久化会话值 < 本次请求传入值）
-            # 若存在 session_id，则将合并结果写回 Redis，保证同一会话后续轮次自动生效！
+            # 合并会话变量（优先级：DSL 默认值 < Redis 已持久化对话值 < 本次请求传入值）
+            # 若存在 conversation_id，则将合并结果写回 Redis，保证同一对话后续轮次自动生效！
             merged_conv: dict[str, Any] = {
                 cv.name: cv.default_value for cv in dsl.conversation_variables
             }
-            if session_id:
+            if conversation_id:
                 persisted_conv = await cache.get_workflow_conversation_vars(
-                    str(workspace_id), str(workflow_id), session_id
+                    str(workspace_id), str(workflow_id), conversation_id
                 )
                 merged_conv.update(persisted_conv)
             if conversation_variables:
                 for k, v in conversation_variables.items():
                     if v is not None:
                         merged_conv[k] = v
-            if session_id and merged_conv:
+            if conversation_id and merged_conv:
                 await cache.set_workflow_conversation_vars(
-                    str(workspace_id), str(workflow_id), session_id, merged_conv
+                    str(workspace_id), str(workflow_id), conversation_id, merged_conv
                 )
 
             # 构造默认用户输入命名空间（同时暴露 userinput.query / startinput.files）
@@ -271,7 +329,7 @@ async def execute_workflow_run(
                 "node_outputs": {
                     "sys": {
                         "workflow_id": str(workflow_id),
-                        "session_id": session_id or "",
+                        "conversation_id": conversation_id or "",
                         "workflow_run_id": run_id_str,
                     },
                     "conversation": merged_conv,
@@ -293,10 +351,16 @@ async def execute_workflow_run(
             raw_val = getattr(interrupts[0], "value", interrupts[0])
             payload = raw_val if isinstance(raw_val, dict) else {"prompt": str(raw_val)}
             duration_ms = int((time.perf_counter() - t0) * 1000)
-            await asyncio.to_thread(
-                trace_storage.save_json,
-                trace_key,
-                _mask_sensitive({"run_id": run_id_str, "events": trace_events}),
+            trace_key = await _persist_trace_to_es(
+                run_id=run_id_str,
+                workspace_id=workspace_id_str,
+                workflow_id=workflow_id_str,
+                status="waiting_human",
+                trace_events=trace_events,
+                duration_ms=duration_ms,
+                total_steps=final_state.get("step_count", 0),
+                total_tokens_in=stats["tokens_in"],
+                total_tokens_out=stats["tokens_out"],
             )
             await _finish_run_record(
                 run_id,
@@ -320,14 +384,18 @@ async def execute_workflow_run(
             if k not in ("sys", "conversation", "userinput", "startinput")
         }
 
-        # 4. 敏感头脱敏后，用线程池异步落盘 Trace JSON（不阻塞主事件循环）
-        await asyncio.to_thread(
-            trace_storage.save_json,
-            trace_key,
-            _mask_sensitive({"run_id": run_id_str, "events": trace_events}),
+        # 4. 敏感头脱敏后，异步写入 Elasticsearch 8（同时索引节点耗时、Token 与 IK 中文全文检索内容）
+        trace_key = await _persist_trace_to_es(
+            run_id=run_id_str,
+            workspace_id=workspace_id_str,
+            workflow_id=workflow_id_str,
+            status="succeeded",
+            trace_events=trace_events,
+            duration_ms=duration_ms,
+            total_steps=final_state["step_count"],
+            total_tokens_in=stats["tokens_in"],
+            total_tokens_out=stats["tokens_out"],
         )
-
-        print(f"工作流 {run_id_str} 执行完成，耗时 {duration_ms} events={trace_events}")
 
         # 5. 短事务回写 PG 终态
         await _finish_run_record(
@@ -356,7 +424,24 @@ async def execute_workflow_run(
         )
     except asyncio.CancelledError:
         duration_ms = int((time.perf_counter() - t0) * 1000)
-        await _finish_run_record(run_id, status="cancelled", duration_ms=duration_ms)
+        trace_key = None
+        if trace_events:
+            trace_key = await _persist_trace_to_es(
+                run_id=run_id_str,
+                workspace_id=workspace_id_str,
+                workflow_id=workflow_id_str,
+                status="cancelled",
+                trace_events=trace_events,
+                duration_ms=duration_ms,
+                total_tokens_in=stats["tokens_in"],
+                total_tokens_out=stats["tokens_out"],
+            )
+        await _finish_run_record(
+            run_id,
+            status="cancelled",
+            trace_object_key=trace_key,
+            duration_ms=duration_ms,
+        )
         # 必须 re-raise asyncio.CancelledError，
         # 否则 Uvicorn 不会感知到前端断连，后台任务就不会被取消
         # 这里只是做部分处理，真正的取消逻辑在 router.py 的 event_generator() 里
@@ -364,10 +449,17 @@ async def execute_workflow_run(
     # 顶层工作流执行兜底：任意节点异常都必须落库 failed 并推送 run_failed 事件
     except Exception as exc:  # noqa: BLE001
         duration_ms = int((time.perf_counter() - t0) * 1000)
-        await asyncio.to_thread(
-            trace_storage.save_json,
-            trace_key,
-            _mask_sensitive({"run_id": run_id_str, "events": trace_events}),
+        trace_key = await _persist_trace_to_es(
+            run_id=run_id_str,
+            workspace_id=workspace_id_str,
+            workflow_id=workflow_id_str,
+            status="failed",
+            trace_events=trace_events,
+            duration_ms=duration_ms,
+            total_tokens_in=stats["tokens_in"],
+            total_tokens_out=stats["tokens_out"],
+            failed_node_id=stats["failed_node_id"],
+            error_message=str(exc),
         )
         await _finish_run_record(
             run_id,

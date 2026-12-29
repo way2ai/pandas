@@ -114,8 +114,8 @@ class WorkflowRun(IdMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     end_user_id: Mapped[str | None] = mapped_column(
         String(100), index=True, default=None
     )
-    # 多轮会话分组 ID（用于单会话游标分页和计算“平均对话次数”）
-    session_id: Mapped[str | None] = mapped_column(String(100), default=None)
+    # 多轮对话分组 ID（用于单对话游标分页和计算“平均对话次数”）
+    conversation_id: Mapped[str | None] = mapped_column(String(100), default=None)
     # 用户满意度反馈：like / dislike / None
     feedback: Mapped[str | None] = mapped_column(String(20), default=None)
     feedback_comment: Mapped[str | None] = mapped_column(Text, default=None)
@@ -132,7 +132,7 @@ class WorkflowRun(IdMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     # 错误信息用 Text（代码写入前按 4KB 截断），避免 String(255) 写入报错截断异常
     error_message: Mapped[str | None] = mapped_column(Text, default=None)
 
-    # 节点级运行明细不存 PG（避免 216k 行/天膨胀），打包为单个 JSON 存对象存储/ES，这里只存指针 Key
+    # 节点级运行明细不存 PG（避免 216k 行/天膨胀），写入 Elasticsearch 8，这里只存定位键 "{index_name}/{run_id}"
     trace_object_key: Mapped[str | None] = mapped_column(String(255), default=None)
 
     # ---- 性能与计费（运行结束时快照落库）----
@@ -161,8 +161,13 @@ class WorkflowRun(IdMixin, CreatedAtMixin, UpdatedAtMixin, Base):
         Index(
             "ix_workflow_runs_ws_wf_created", "workspace_id", "workflow_id", "created_at"
         ),
-        # 联合索引：加速单会话游标分页 WHERE session_id = ? AND (created_at, id) < (?, ?)
-        Index("ix_workflow_runs_session_cursor", "session_id", "created_at", "id"),
+        # 联合索引：加速单对话游标分页 WHERE conversation_id = ? AND (created_at, id) < (?, ?)
+        Index(
+            "ix_workflow_runs_conversation_cursor",
+            "conversation_id",
+            "created_at",
+            "id",
+        ),
     )
 
 

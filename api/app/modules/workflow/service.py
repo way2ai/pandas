@@ -29,6 +29,7 @@ from app.extensions.database import AsyncSessionLocal
 from app.extensions.elasticsearch import es_trace_storage
 from app.models.base import generate_uuid7
 from app.models.workflow import Workflow, WorkflowRun, WorkflowTrigger, WorkflowVersion
+from app.modules.workflow.engine.cron_scheduler import validate_and_compute_next_run
 from app.modules.workflow.engine.validator import (
     GraphDSL,
     WorkflowValidateResult,
@@ -46,6 +47,7 @@ from app.modules.workflow.schemas import (
 from .schemas import (
     WorkflowMetricsResult,
     WorkflowPublishRequest,
+    WorkflowRunDetail,
     WorkflowRunFeedbackRequest,
     WorkflowRunListItem,
     WorkflowRunListResult,
@@ -380,6 +382,100 @@ async def prepare_workflow_run(
             raise BusinessError(f"工作流校验失败: {first_msg}", code=400)
 
         return GraphDSL.model_validate(target_graph), version_id
+
+
+async def get_workflow_run_detail(
+    *,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    run_id: uuid.UUID,
+) -> WorkflowRunDetail:
+    """
+    查询单次工作流运行的完整详情（含状态、inputs、outputs、interrupt_payload 与耗时统计）。
+    供 `async` 模式调用方轮询 `GET /api/workflows/{workflow_id}/runs/{run_id}` 及幂等命中回查使用。
+
+    参数:
+        workspace_id: 所属工作空间 ID（防 IDOR 跨空间越权）
+        workflow_id: 工作流 ID
+        run_id: 运行实例 UUID
+
+    返回:
+        WorkflowRunDetail 响应模型；记录不存在或不属于该空间/工作流时抛 404 BusinessError
+    """
+    async with AsyncSessionLocal() as db:
+        stmt = select(WorkflowRun).where(
+            WorkflowRun.id == run_id,
+            WorkflowRun.workflow_id == workflow_id,
+            WorkflowRun.workspace_id == workspace_id,
+        )
+        run = (await db.execute(stmt)).scalar_one_or_none()
+        if run is None:
+            raise BusinessError("运行记录不存在", code=404)
+        return WorkflowRunDetail.model_validate(run)
+
+
+async def get_run_status(run_id: uuid.UUID) -> str | None:
+    """
+    轻量读取单条运行记录的当前状态（仅查 status 单列，供 RabbitMQ 消费端判断是否已被取消）。
+
+    参数:
+        run_id: 运行实例 UUID
+
+    返回:
+        状态字符串（queued / running / cancelled 等），不存在时返回 None
+    """
+    async with AsyncSessionLocal() as db:
+        stmt = select(WorkflowRun.status).where(WorkflowRun.id == run_id)
+        return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def load_dsl_for_async_job(
+    *,
+    workspace_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    version_id: uuid.UUID | None,
+    mode: str,
+) -> GraphDSL:
+    """
+    为 RabbitMQ 消费端加载并校验可执行的工作流 GraphDSL。
+    （消息体不携带大体积画布 JSON，消费时按 version_id 或草稿按需加载，减轻 MQ 带宽与内存压力）
+
+    参数:
+        workspace_id: 工作空间 ID
+        workflow_id: 工作流 ID
+        version_id: 发布版本快照 ID（published 模式下必填）
+        mode: 运行模式（published / debug）
+
+    返回:
+        校验通过的 GraphDSL 实例
+    """
+    async with AsyncSessionLocal() as db:
+        if mode == "published" and version_id is not None:
+            ver = (
+                await db.execute(
+                    select(WorkflowVersion).where(
+                        WorkflowVersion.id == version_id,
+                        WorkflowVersion.workflow_id == workflow_id,
+                        WorkflowVersion.workspace_id == workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if ver is None:
+                raise BusinessError("发布版本快照不存在", code=404)
+            target_graph = ver.graph_snapshot
+        else:
+            wf = await _get_workflow_or_404(db, workspace_id, workflow_id)
+            target_graph = wf.draft_graph
+
+        validation = validate_graph(target_graph)
+        if not validation.valid:
+            first_msg = (
+                validation.errors[0].message
+                if validation.errors
+                else "工作流配置不合法"
+            )
+            raise BusinessError(f"工作流校验失败: {first_msg}", code=400)
+        return GraphDSL.model_validate(target_graph)
 
 
 def _resolve_time_window(
@@ -810,6 +906,15 @@ async def create_workflow_trigger(
         plain_secret = f"app-{secrets.token_urlsafe(24)}"
         cfg["secret_hash"] = _hash_secret(plain_secret)
         cfg["key_preview"] = f"{plain_secret[:10]}...{plain_secret[-4:]}"
+    elif body.trigger_type == "cron":
+        # 严格校验 5 段 Cron 表达式并初始化下一次触发时间（默认按 Asia/Shanghai 解释）
+        cleaned_expr, tz_name, next_iso = validate_and_compute_next_run(
+            str(cfg.get("cron") or ""),
+            timezone_name=cfg.get("timezone"),
+        )
+        cfg["cron"] = cleaned_expr
+        cfg["timezone"] = tz_name
+        cfg["next_run_at"] = next_iso
 
     trigger = WorkflowTrigger(
         id=generate_uuid7(),
@@ -890,7 +995,19 @@ async def update_workflow_trigger(
     if trigger is None:
         raise BusinessError("触发器不存在", code=404)
 
+    was_enabled = trigger.enabled
     trigger.enabled = body.enabled
+    # 当 Cron 触发器从停用重新启用时，基于当前时间重新计算 next_run_at，避免补跑停用期间的历史积压
+    if trigger.trigger_type == "cron" and not was_enabled and body.enabled:
+        cfg = dict(trigger.config or {})
+        cleaned_expr, tz_name, next_iso = validate_and_compute_next_run(
+            str(cfg.get("cron") or ""),
+            timezone_name=cfg.get("timezone"),
+        )
+        cfg["cron"] = cleaned_expr
+        cfg["timezone"] = tz_name
+        cfg["next_run_at"] = next_iso
+        trigger.config = cfg
     await db.commit()
     await db.refresh(trigger)
 

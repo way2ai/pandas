@@ -70,12 +70,25 @@ class WorkflowValidateRequest(BaseModel):
 class WorkflowRunRequest(BaseModel):
     # Phase 1 默认 debug 调试草稿（Phase 2 再开放 published）
     mode: Literal["debug", "published"] = "debug"
+    # 对外响应模式（参考 Dify / Coze 设计，底层完全复用同一套 runner.py）：
+    # - streaming（默认）：SSE 实时流式推送（适合对话机器人、打字机效果）
+    # - blocking：非流式同步等待，直接返回最终 JSON（适合 <60s~120s 的后端脚本/API 集成）
+    # - async：投递 RabbitMQ 持久化队列立刻返回 run_id，通过轮询或 Webhook 获取结果（适合长耗时任务）
+    response_mode: Literal["streaming", "blocking", "async"] = "streaming"
     # 传给 start 节点的初始入参
     inputs: dict[str, Any] = Field(default_factory=dict)
     # 可选对话分组 ID（未传时由系统自动生成 UUID7，用于多轮对话归组与会话变量持久化）
     conversation_id: str | None = Field(default=None, max_length=100)
     # 可选：本次触发时传入/覆盖的会话变量（例如第三方用户 ID、外部上下文），会话期间持久化生效
     conversation_variables: dict[str, Any] = Field(default_factory=dict)
+    # 可选幂等键（也可通过 HTTP Header `Idempotency-Key` 传入）：24h 内相同键防重复触发
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    # 可选：blocking 模式下单次同步等待超时上限（秒，范围 5~120，默认取系统上限 120s）
+    timeout_seconds: int | None = Field(default=None, ge=5, le=120)
+    # 可选：async 模式下任务到达终态/挂起态后的 Webhook 回调地址（仅支持 http/https）
+    callback_url: str | None = Field(default=None, max_length=1000)
+    # 可选：async 模式下用于生成回调签名 Header `X-Way2ai-Signature` 的密钥
+    callback_secret: str | None = Field(default=None, max_length=256)
     # 可选：前端调试时可直接传当前未保存的画布草稿
     draft_graph: dict[str, Any] | None = None
 
@@ -108,6 +121,17 @@ class WorkflowRunListResult(BaseModel):
     # 下一页游标（格式："ISO时间|UUID"），没有下一页时为 None
     next_cursor: str | None = None
     has_more: bool = False
+
+
+class WorkflowRunDetail(WorkflowRunListItem):
+    """
+    单次工作流运行详情响应模型（供 GET /workflows/{id}/runs/{run_id} 轮询使用）。
+    继承 WorkflowRunListItem 的全部统计字段，仅在单行主键查询时按需携带 inputs / outputs / interrupt_payload。
+    """
+
+    inputs: dict[str, Any] | None = None
+    outputs: dict[str, Any] | None = None
+    interrupt_payload: dict[str, Any] | None = None
 
 
 class WorkflowResumeRequest(BaseModel):

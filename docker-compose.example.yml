@@ -45,7 +45,83 @@ services:
       timeout: 5s
       retries: 5
 
+  # 服务 3：MinIO 对象存储（存放工作流上传附件，支持生命周期自动过期删除）
+  minio:
+    # MinIO 官方已下架 Docker Hub 公共仓库，改用社区平替镜像 pgsty/minio 并锁定固定版本
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    container_name: pandas-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-pandas}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-12345678}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+
+  # 服务 4：Elasticsearch 8（向量检索 + 全文检索 + 日志存储）
+  elasticsearch:
+    image: elasticsearch:8.17.4
+    container_name: pandas-elasticsearch
+    restart: unless-stopped
+    environment:
+      # 单节点模式（本地开发/单机部署必填，否则无法选主）
+      - discovery.type=single-node
+      # 本地开发默认关闭安全认证和 HTTPS，省去证书配置；上线生产建议改为 true 并配 ELASTIC_PASSWORD
+      - xpack.security.enabled=${ES_SECURITY_ENABLED:-false}
+      # 限制 JVM 堆内存，防止 ES 默认吃掉宿主机一半内存（向量检索+日志建议至少 1g）
+      - ES_JAVA_OPTS=-Xms${ES_HEAP_SIZE:-1g} -Xmx${ES_HEAP_SIZE:-1g}
+      # 关闭集群磁盘水位只读误触发（本地开发磁盘快满时容易被锁成只读）
+      - cluster.routing.allocation.disk.threshold_enabled=false
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "${ES_PORT:-9200}:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health | grep -Eq '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s  # ES 冷启动较慢，给 30 秒宽限期
+
+  # 服务 5：RabbitMQ 消息队列（异步任务：文档解析入库、Embedding、Agent 异步执行等）
+  rabbitmq:
+    # management-alpine 版本体积小且自带 Web 管理后台；3.13 与 Celery / aio-pika 兼容性最稳
+    image: rabbitmq:3.13-management-alpine
+    container_name: pandas-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pandas}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-123456}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
+    ports:
+      # AMQP 协议端口（Python 程序连接用）
+      - "${RABBITMQ_PORT:-5672}:5672"
+      # Web 管理控制台端口（浏览器访问 http://localhost:15672）
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      # 官方推荐探活命令，检测 RabbitMQ 节点是否真正就绪
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
 # volumes 顶层声明命名数据卷（由 Docker 托管存储位置，比直接挂宿主机目录少踩权限坑）
 volumes:
   postgres_data:
   redis_data:
+  minio_data:
+  es_data:
+  rabbitmq_data:

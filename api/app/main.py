@@ -11,10 +11,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core import security
 from app.core.response import BusinessError, business_error_handler
-from app.extensions import cache, checkpointer, database, elasticsearch
+from app.extensions import cache, checkpointer, database, elasticsearch, rabbitmq
 from app.modules.agent.router import router as agent_router
 from app.modules.auth.router import router as auth_router
-from app.modules.workflow.engine.fair_queue import fair_workflow_queue
+from app.modules.workflow.engine.cron_scheduler import cron_scheduler
 from app.modules.workflow.router import hooks_router as workflow_hooks_router
 from app.modules.workflow.router import router as workflow_router
 from app.modules.workspace.router import router as workspace_router
@@ -49,13 +49,16 @@ async def lifespan(app: FastAPI):
     await checkpointer.init_checkpointer()
     # 初始化 Elasticsearch 8 轨迹日志索引模板（IK 中文分词 + ILM 定期清理策略）
     await elasticsearch.init_elasticsearch()
-    # 启动多租户公平调度队列后台 Worker（处理 Webhook/Cron 等异步触发）
-    fair_workflow_queue.start()
+    # 初始化 RabbitMQ 连接并启动工作流异步后台消费者（统一承接 API async / Webhook / Cron）
+    await rabbitmq.init_rabbitmq()
+    # 启动 Cron 定时触发器后台调度协程（到点后投递 RabbitMQ 异步队列）
+    cron_scheduler.start()
     yield
 
     # -- yield 之后的代码（应用关闭时执行）--
-    # 异步引擎的 dispose() 也是协程方法，关闭时优雅释放调度器、PG、Checkpointer、ES8 和 Redis 连接池
-    await fair_workflow_queue.stop()
+    # 异步引擎的 dispose() 也是协程方法，关闭时优雅释放 Cron 调度器、RabbitMQ、PG、Checkpointer、ES8 和 Redis 连接池
+    await cron_scheduler.stop()
+    await rabbitmq.close_rabbitmq()
     await checkpointer.close_checkpointer()
     await elasticsearch.close_elasticsearch()
     await database.engine.dispose()

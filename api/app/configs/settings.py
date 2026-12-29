@@ -57,6 +57,28 @@ class Settings(BaseSettings):
     # 单次 ES HTTP 请求超时时间（秒）
     ES_TIMEOUT_SECONDS: float = 5.0
 
+    # ---- RabbitMQ 异步消息队列配置（对应 docker-compose.yml 中的 pandas-rabbitmq）----
+    # AMQP 连接串格式：amqp://用户名:密码@主机:端口/虚拟主机
+    RABBITMQ_URL: str = "amqp://pandas:123456@localhost:5672/"
+    # 工作流 async 模式专用持久化队列名
+    RABBITMQ_WORKFLOW_QUEUE: str = "pandas.workflow.async_runs"
+    # RabbitMQ 消费者单节点并发预取数（QoS prefetch_count，防止单进程一次拉太多任务打爆内存）
+    RABBITMQ_PREFETCH_COUNT: int = 8
+
+    # ---- 工作流 API 运行模式控制配置 ----
+    # blocking（非流式同步等待）默认超时上限（秒）；超过建议调用方改用 async 模式
+    WORKFLOW_BLOCKING_TIMEOUT_SECONDS: int = 120
+    # idempotency_key 幂等键在 Redis 中的保留时长（秒，默认 24 小时）
+    WORKFLOW_IDEMPOTENCY_TTL_SECONDS: int = 24 * 3600
+    # async 模式 Webhook 回调单次 HTTP 请求超时时间（秒）
+    WORKFLOW_CALLBACK_TIMEOUT_SECONDS: float = 10.0
+
+    # ---- Cron 定时触发器调度配置 ----
+    # 后台调度协程扫描到期触发器的间隔（秒）
+    CRON_POLL_INTERVAL_SECONDS: float = 15.0
+    # Cron 表达式默认解释时区（用户填写 "0 9 * * *" 默认按北京时间早 9 点触发）
+    CRON_DEFAULT_TIMEZONE: str = "Asia/Shanghai"
+
     # @property 装饰器：把方法伪装成只读属性，访问 settings.KEYS_DIR 时动态计算，不用加括号 ()
     @property
     def KEYS_DIR(self) -> Path:

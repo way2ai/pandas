@@ -98,6 +98,8 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
   const [embedTab, setEmbedTab] = useState<"bubble" | "iframe">("bubble");
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [apiDocModalOpen, setApiDocModalOpen] = useState(false);
+  // API 调用文档弹窗 Tab：对应后端 response_mode 的三种模式
+  const [apiDocTab, setApiDocTab] = useState<"streaming" | "blocking" | "async">("streaming");
   const [cronModalOpen, setCronModalOpen] = useState(false);
 
   // 新建触发器状态
@@ -315,17 +317,46 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
 </script>
 -->`;
 
-  // 开放 API cURL 调用示例（支持标准 Authorization: Bearer app-xxx，conversation_id 首轮可省略由系统自动生成）
-  const apiCurlSnippet = `curl -X POST "${apiEndpoint}" \\
+  // 开放 API cURL 调用示例（三种模式：streaming / blocking / async）
+  const apiStreamingCurlSnippet = `curl -X POST "${apiEndpoint}" \\
   -H "Content-Type: application/json" \\
   -H "Accept: text/event-stream" \\
   -H "Authorization: Bearer <YOUR_API_KEY>" \\
   -d '{
     "mode": "published",
+    "response_mode": "streaming",
     "inputs": { "query": "你好" },
     "conversation_id": "",
     "conversation_variables": ${JSON.stringify(sampleConvObj)}
   }'`;
+
+  const apiBlockingCurlSnippet = `curl -X POST "${apiEndpoint}" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer <YOUR_API_KEY>" \\
+  -H "Idempotency-Key: req-20261229-001" \\
+  -d '{
+    "mode": "published",
+    "response_mode": "blocking",
+    "timeout_seconds": 60,
+    "inputs": { "query": "你好" },
+    "conversation_variables": ${JSON.stringify(sampleConvObj)}
+  }'`;
+
+  const apiAsyncSubmitCurlSnippet = `curl -X POST "${apiEndpoint}" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer <YOUR_API_KEY>" \\
+  -H "Idempotency-Key: req-20261229-002" \\
+  -d '{
+    "mode": "published",
+    "response_mode": "async",
+    "inputs": { "query": "请生成深度行业报告" },
+    "conversation_variables": ${JSON.stringify(sampleConvObj)},
+    "callback_url": "https://your-service.example.com/webhooks/workflow-done",
+    "callback_secret": "your-hmac-secret"
+  }'`;
+
+  const apiAsyncPollCurlSnippet = `curl -X GET "${origin}/api/workflows/${workflowId}/runs/<RUN_ID>" \\
+  -H "Authorization: Bearer <YOUR_API_KEY>"`;
 
   const webhookCurlSnippet =
     newlyCreatedWebhook?.webhook_url && newlyCreatedWebhook.webhook_secret
@@ -470,7 +501,7 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
                   <div>
                     <div className="text-sm font-semibold">后端服务 API</div>
                     <div className="text-xs text-muted-foreground">
-                      通过 HTTP SSE 接口将工作流集成到你的业务服务中
+                      支持 SSE 流式、Blocking 同步、Async 异步三种模式集成到业务服务
                     </div>
                   </div>
                 </div>
@@ -558,7 +589,7 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
                   <div>
                     <div className="text-sm font-semibold">Webhook 触发器</div>
                     <div className="text-xs text-muted-foreground">
-                      外部事件推送触发（验签 + 多租户公平队列异步执行）
+                      外部事件推送触发（验签 + RabbitMQ 异步队列执行）
                     </div>
                   </div>
                 </div>
@@ -732,6 +763,12 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
                       typeof t.config.name === "string" ? t.config.name : "定时任务";
                     const cfgCron =
                       typeof t.config.cron === "string" ? t.config.cron : "* * * * *";
+                    const cfgTz =
+                      typeof t.config.timezone === "string" ? t.config.timezone : "Asia/Shanghai";
+                    const cfgNextRun =
+                      typeof t.config.next_run_at === "string"
+                        ? new Date(t.config.next_run_at).toLocaleString()
+                        : null;
                     return (
                       <div
                         key={t.id}
@@ -745,8 +782,13 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
                             </Badge>
                           </div>
                           <div className="font-mono text-[11px] text-muted-foreground">
-                            Cron: {cfgCron}
+                            Cron: {cfgCron} ({cfgTz})
                           </div>
+                          {cfgNextRun && t.enabled && (
+                            <div className="text-[11px] text-muted-foreground">
+                              下次触发：{cfgNextRun}
+                            </div>
+                          )}
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
                           <Button
@@ -961,33 +1003,137 @@ export function WorkflowAccessView({ workflowId, workflowName }: WorkflowAccessV
         </DialogContent>
       </Dialog>
 
-      {/* 弹窗 3：API 调用文档 */}
+      {/* 弹窗 3：API 调用文档（streaming / blocking / async 三种模式） */}
       <Dialog open={apiDocModalOpen} onOpenChange={setApiDocModalOpen}>
         <DialogContent className="sm:max-w-2xl overflow-hidden">
           <DialogHeader>
             <DialogTitle>后端服务 API 调用示例</DialogTitle>
           </DialogHeader>
           <div className="min-w-0 space-y-3 text-xs">
-            <p className="text-muted-foreground">
-              调用 <code>POST /api/workflows/{workflowId}/run</code> 触发工作流，响应为标准
-              Server-Sent Events（SSE）流，依次推送 <code>run_started</code>、
-              <code>node_started</code>、<code>llm_chunk</code>、<code>node_finished</code>、
-              <code>run_finished</code> 等事件。
-            </p>
-            <div className="relative">
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 font-mono text-xs">
-                {apiCurlSnippet}
-              </pre>
+            {/* 模式切换 Tab：使用字面量联合类型精确对应后端 response_mode */}
+            <div className="flex flex-wrap gap-2 border-b pb-2">
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
-                className="absolute right-2 top-2 h-7 px-2 text-xs"
-                onClick={() => void handleCopy("api-curl", apiCurlSnippet)}
+                variant={apiDocTab === "streaming" ? "default" : "ghost"}
+                onClick={() => setApiDocTab("streaming")}
               >
-                {copiedKey === "api-curl" ? "已复制" : "复制 cURL"}
+                streaming（SSE 流式）
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={apiDocTab === "blocking" ? "default" : "ghost"}
+                onClick={() => setApiDocTab("blocking")}
+              >
+                blocking（非流式同步）
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={apiDocTab === "async" ? "default" : "ghost"}
+                onClick={() => setApiDocTab("async")}
+              >
+                async（异步 + 轮询/回调）
               </Button>
             </div>
+
+            {apiDocTab === "streaming" && (
+              <div className="space-y-2">
+                <p className="text-muted-foreground">
+                  适用于对话机器人、需要打字机效果的前端。响应为标准 Server-Sent Events（SSE）流，依次推送{" "}
+                  <code>run_started</code>、<code>node_started</code>、<code>llm_chunk</code>、
+                  <code>node_finished</code>、<code>run_finished</code> 等事件。
+                </p>
+                <div className="relative">
+                  <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 font-mono text-xs">
+                    {apiStreamingCurlSnippet}
+                  </pre>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="absolute right-2 top-2 h-7 px-2 text-xs"
+                    onClick={() => void handleCopy("api-curl-streaming", apiStreamingCurlSnippet)}
+                  >
+                    {copiedKey === "api-curl-streaming" ? "已复制" : "复制 cURL"}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {apiDocTab === "blocking" && (
+              <div className="space-y-2">
+                <p className="text-muted-foreground">
+                  适用于耗时短（&lt; 60s）的 API 集成与后端脚本调用，服务端同步等待执行完成后直接返回最终 JSON。
+                  支持通过请求体 <code>idempotency_key</code> 或请求头 <code>Idempotency-Key</code> 防重复提交。
+                </p>
+                <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
+                  建议仅用于 60s~120s 内跑完的工作流（单次上限 120s，超时返回 408），并在上游网关调大该路由超时；更长耗时任务请改用{" "}
+                  <code>async</code> 模式。
+                </div>
+                <div className="relative">
+                  <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 font-mono text-xs">
+                    {apiBlockingCurlSnippet}
+                  </pre>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="absolute right-2 top-2 h-7 px-2 text-xs"
+                    onClick={() => void handleCopy("api-curl-blocking", apiBlockingCurlSnippet)}
+                  >
+                    {copiedKey === "api-curl-blocking" ? "已复制" : "复制 cURL"}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {apiDocTab === "async" && (
+              <div className="space-y-3">
+                <p className="text-muted-foreground">
+                  适用于耗时不确定或 &gt; 60s 的复杂工作流。提交后任务进入 RabbitMQ 持久化队列并立刻返回{" "}
+                  <code>run_id</code>，调用方可轮询查询接口，或等待 <code>callback_url</code> Webhook 回调（带{" "}
+                  <code>X-Way2ai-Signature</code> HMAC-SHA256 签名）。
+                </p>
+                <div className="space-y-1">
+                  <div className="font-medium text-foreground">1. 异步提交任务</div>
+                  <div className="relative">
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 font-mono text-xs">
+                      {apiAsyncSubmitCurlSnippet}
+                    </pre>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="absolute right-2 top-2 h-7 px-2 text-xs"
+                      onClick={() =>
+                        void handleCopy("api-curl-async-submit", apiAsyncSubmitCurlSnippet)
+                      }
+                    >
+                      {copiedKey === "api-curl-async-submit" ? "已复制" : "复制 cURL"}
+                    </Button>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <div className="font-medium text-foreground">2. 轮询运行状态与最终输出</div>
+                  <div className="relative">
+                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 font-mono text-xs">
+                      {apiAsyncPollCurlSnippet}
+                    </pre>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="absolute right-2 top-2 h-7 px-2 text-xs"
+                      onClick={() => void handleCopy("api-curl-async-poll", apiAsyncPollCurlSnippet)}
+                    >
+                      {copiedKey === "api-curl-async-poll" ? "已复制" : "复制 cURL"}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>

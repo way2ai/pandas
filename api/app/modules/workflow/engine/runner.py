@@ -144,9 +144,21 @@ async def create_run_record(
     trigger_type: str = "debug",
     end_user_id: str | None = None,
     conversation_id: str | None = None,
+    status: str = "running",
 ) -> uuid.UUID:
     """
-    独立短事务 1：工作流启动前在 workflow_runs 表插入一条 status='running' 记录。
+    独立短事务 1：工作流启动或入队前在 workflow_runs 表插入一条初始记录。
+
+    参数:
+        workspace_id: 所属工作空间 ID
+        workflow_id: 工作流 ID
+        inputs: 初始入参字典
+        run_id: 可选外部预生成的 UUID7（未传时自动生成）
+        version_id: 运行已发布版本时对应的版本快照 ID（调试草稿为 None）
+        trigger_type: 触发来源（debug / published / api / webhook / cron）
+        end_user_id: 终端调用方标识
+        conversation_id: 多轮对话分组 ID
+        status: 初始状态，同步/流式运行传 "running"，异步入队传 "queued"
 
     返回:
         新建运行实例的 UUID7（同时作为 run_id 与 LangGraph thread_id）
@@ -161,12 +173,32 @@ async def create_run_record(
             trigger_type=trigger_type,
             end_user_id=end_user_id,
             conversation_id=conversation_id,
-            status="running",
+            status=status,
             inputs=inputs,
         )
         db.add(run)
         await db.commit()
     return run_id
+
+
+async def _mark_run_running(run_id: uuid.UUID) -> None:
+    """
+    独立短事务（异步任务开始消费时调用）：将 status='queued' 推进为 'running' 并刷新 started_at。
+
+    参数:
+        run_id: 运行实例 UUID
+    """
+    async with AsyncSessionLocal() as db:
+        stmt = (
+            update(WorkflowRun)
+            .where(WorkflowRun.id == run_id, WorkflowRun.status == "queued")
+            .values(
+                status="running",
+                started_at=datetime.datetime.now(datetime.UTC),
+            )
+        )
+        await db.execute(stmt)
+        await db.commit()
 
 
 async def _finish_run_record(
@@ -210,6 +242,22 @@ async def _finish_run_record(
         await db.commit()
 
 
+async def mark_run_failed(run_id: uuid.UUID, error_message: str) -> None:
+    """
+    将尚未开始执行的运行记录标记为 failed（例如 async 模式投递 RabbitMQ 失败时做状态补偿）。
+
+    参数:
+        run_id: 运行实例 UUID
+        error_message: 失败原因描述
+    """
+    await _finish_run_record(
+        run_id,
+        status="failed",
+        error_message=error_message,
+        duration_ms=0,
+    )
+
+
 async def execute_workflow_run(
     *,
     run_id: uuid.UUID,
@@ -217,12 +265,40 @@ async def execute_workflow_run(
     workflow_id: uuid.UUID,
     dsl: GraphDSL,
     inputs: dict[str, Any],
-    sse: SSEStream,
+    sse: SSEStream | None = None,
     conversation_id: str | None = None,
     conversation_variables: dict[str, Any] | None = None,
     resume_value: dict[str, Any] | None = None,
     is_retry: bool = False,
-) -> None:
+    mark_running: bool = False,
+) -> dict[str, Any]:
+    """
+    统一工作流执行引擎（streaming / blocking / async 三种模式完全复用同一套内核）。
+
+    设计要点：
+    - 当 `sse` 为 `None`（blocking / async 模式）时，跳过 SSE 队列写入与 LLM chunk 回调，
+      内存零额外负担，直接返回最终结构化结果字典；
+    - 当 `mark_running=True`（RabbitMQ 异步消费者拉起执行）时，先将 PG 中 `queued` 推进为 `running`；
+    - 无论成功、挂起、失败还是被取消，`finally` 必定释放 Redis 并发槽位并关闭 SSE 流。
+
+    参数:
+        run_id: 运行实例 UUID7（兼 LangGraph thread_id）
+        workspace_id: 所属工作空间 UUID
+        workflow_id: 工作流 UUID
+        dsl: 校验通过的 GraphDSL 对象
+        inputs: 传给 Start 节点的初始入参
+        sse: 可选 SSE 推流器；传入时推送实时事件，传 None 时以静默非流式模式运行
+        conversation_id: 可选多轮对话分组 ID
+        conversation_variables: 本次请求传入/覆盖的会话变量
+        resume_value: 人工审批恢复负载（仅 /resume 使用）
+        is_retry: 是否从失败节点断点续跑（仅 /retry 使用）
+        mark_running: 是否在执行开始前将状态由 queued 更新为 running
+
+    返回:
+        包含 run_id、conversation_id、status、outputs、interrupt_payload、
+        error_message、failed_node_id、total_steps、total_tokens_in、
+        total_tokens_out、total_cost_usd、duration_ms 的结果字典
+    """
     # 局部变量
     ## 运行id
     run_id_str = str(run_id)
@@ -234,6 +310,11 @@ async def execute_workflow_run(
     trace_events: list[dict[str, Any]] = []
     ## 统计字典
     stats = {"tokens_in": 0, "tokens_out": 0, "failed_node_id": None}
+
+    # 统一 SSE 发送辅助函数：非流式模式（sse is None）直接跳过，避免无意义队列堆积
+    async def _emit_sse(event: str, data: dict[str, Any]) -> None:
+        if sse is not None:
+            await sse.emit(event, data)
 
     # 事件监听 trace_events / stats / sse
     async def on_event(event: str, data: dict[str, Any]) -> None:
@@ -250,24 +331,32 @@ async def execute_workflow_run(
         elif event == "node_failed":
             stats["failed_node_id"] = data.get("node_id")
 
-        # 4. 实时推进 SSE 队列给前端画布点亮
-        await sse.emit(event, data)
+        # 4. 流式模式下实时推进 SSE 队列给前端画布点亮
+        await _emit_sse(event, data)
 
-    # 事件监听 LLM chunk
-    async def on_llm_chunk(node_id: str, chunk_type: str, delta: str) -> None:
-        await sse.emit(
-            "llm_chunk",
-            {
-                "run_id": run_id_str,
-                "node_id": node_id,
-                "chunk_type": chunk_type,
-                "delta": delta,
-            },
-        )
+    # 仅在流式模式下挂载 LLM chunk 回调；blocking/async 模式传 None 省去逐字回调开销
+    on_llm_chunk = None
+    if sse is not None:
+
+        async def _on_llm_chunk(node_id: str, chunk_type: str, delta: str) -> None:
+            await sse.emit(
+                "llm_chunk",
+                {
+                    "run_id": run_id_str,
+                    "node_id": node_id,
+                    "chunk_type": chunk_type,
+                    "delta": delta,
+                },
+            )
+
+        on_llm_chunk = _on_llm_chunk
 
     # 跑图 + 落盘 + 异常兜底 + finally 必关 SSE ---
     try:
-        await sse.emit(
+        if mark_running:
+            await _mark_run_running(run_id)
+
+        await _emit_sse(
             "run_started",
             {
                 "run_id": run_id_str,
@@ -373,8 +462,21 @@ async def execute_workflow_run(
                 duration_ms=duration_ms,
                 set_finished_at=False,
             )
-            await sse.emit("human_interrupt", {"run_id": run_id_str, **payload})
-            return
+            await _emit_sse("human_interrupt", {"run_id": run_id_str, **payload})
+            return {
+                "run_id": run_id_str,
+                "conversation_id": conversation_id,
+                "status": "waiting_human",
+                "outputs": None,
+                "interrupt_payload": payload,
+                "error_message": None,
+                "failed_node_id": None,
+                "total_steps": final_state.get("step_count", 0),
+                "total_tokens_in": stats["tokens_in"],
+                "total_tokens_out": stats["tokens_out"],
+                "total_cost_usd": "0",
+                "duration_ms": duration_ms,
+            }
 
         # 3. 汇总耗时与最终输出（如果没有 end 节点导致 final_output 为空，则兜底返回业务节点输出，过滤内置命名空间）
         duration_ms = int((time.perf_counter() - t0) * 1000)
@@ -410,7 +512,21 @@ async def execute_workflow_run(
         )
 
         # 6. 推送 run_finished 事件给前端展示最终结果与总消耗
-        await sse.emit(
+        result_payload: dict[str, Any] = {
+            "run_id": run_id_str,
+            "conversation_id": conversation_id,
+            "status": "succeeded",
+            "outputs": final_outputs,
+            "interrupt_payload": None,
+            "error_message": None,
+            "failed_node_id": None,
+            "total_steps": final_state["step_count"],
+            "total_tokens_in": stats["tokens_in"],
+            "total_tokens_out": stats["tokens_out"],
+            "total_cost_usd": "0",
+            "duration_ms": duration_ms,
+        }
+        await _emit_sse(
             "run_finished",
             {
                 "run_id": run_id_str,
@@ -422,6 +538,7 @@ async def execute_workflow_run(
                 "duration_ms": duration_ms,
             },
         )
+        return result_payload
     except asyncio.CancelledError:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         trace_key = None
@@ -470,7 +587,7 @@ async def execute_workflow_run(
             total_tokens_out=stats["tokens_out"],
             duration_ms=duration_ms,
         )
-        await sse.emit(
+        await _emit_sse(
             "run_failed",
             {
                 "run_id": run_id_str,
@@ -478,7 +595,22 @@ async def execute_workflow_run(
                 "failed_node_id": stats["failed_node_id"],
             },
         )
+        return {
+            "run_id": run_id_str,
+            "conversation_id": conversation_id,
+            "status": "failed",
+            "outputs": None,
+            "interrupt_payload": None,
+            "error_message": str(exc)[:MAX_ERROR_LEN],
+            "failed_node_id": stats["failed_node_id"],
+            "total_steps": 0,
+            "total_tokens_in": stats["tokens_in"],
+            "total_tokens_out": stats["tokens_out"],
+            "total_cost_usd": "0",
+            "duration_ms": duration_ms,
+        }
     finally:
         # 无论成功 / 失败 / 取消，必定释放 Redis 并发槽位并关闭 SSE 队列
         await workflow_limiter.release(str(workspace_id), str(workflow_id), run_id_str)
-        await sse.close()
+        if sse is not None:
+            await sse.close()
